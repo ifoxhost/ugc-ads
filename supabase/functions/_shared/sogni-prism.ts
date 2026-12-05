@@ -89,7 +89,8 @@ export async function checkPrismClip(workflowId: string): Promise<
   const status = String(workflow?.status || "queued").toLowerCase();
   if (["completed", "partial_failure"].includes(status)) {
     const steps = Array.isArray(workflow?.steps) ? workflow.steps : [];
-    const artifacts = steps.flatMap((step: { artifacts?: unknown[] }) => Array.isArray(step?.artifacts) ? step.artifacts : []);
+    const stepArtifacts = steps.flatMap((step: { artifacts?: unknown[] }) => Array.isArray(step?.artifacts) ? step.artifacts : []);
+    const artifacts = [...stepArtifacts, ...(Array.isArray(workflow?.artifacts) ? workflow.artifacts : [])];
     const artifact = artifacts.find((item: { url?: unknown; type?: string; kind?: string }) => typeof item?.url === "string" && (!item.type && !item.kind || /video|mp4/i.test(`${item.type || ""} ${item.kind || ""}`)) || typeof item?.url === "string" && /\.mp4(?:\?|$)/i.test(item.url));
     const url = artifact?.url;
     if (typeof url === "string" && url) return { state: "done", videoUrl: url };

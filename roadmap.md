@@ -2,7 +2,7 @@
 - [x] Disable registration and restrict sign-in to admin@songdoe.com without exposing owner credentials.
 - [x] Add long films up to 10 minutes using MiniMax H3 Prism reference-to-video clips, native audio, scene progress, and final assembly.
 - [x] Verify owner-only entry, film timing/credit rules, provider configuration, real AI planning, and the signed-in studio flow.
-- [ ] Complete a paid one-minute Prism test film and final MP4 playback check: awaiting approval to spend 4 plan credits and Sogni rendering usage.
+- [ ] Complete the approved one-minute Prism test film and final MP4 playback check: generation authorized, monitoring four clips and assembly.
 - [x] Add private reusable characters with 1–3 reference photos, selection, and generation conditioning.
 - [x] Verify character limits, signed-in save/reuse/edit/delete, and generation reference delivery with a completed image ad.
 - [x] Replace public branding, homepage, FAQ, pricing wording, and metadata.

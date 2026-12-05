@@ -180,7 +180,7 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
         return { adId, status: "failed", error, scenes: publicScenes(scenes.map(scene => scene.id === next.id ? { ...scene, prompt: failedState } : scene)) };
       }
     }
-    const stage = `Prism accepted scene ${next.index + 1} of ${total} · 1 plan credit used`;
+    const stage = `Prism accepted scene ${next.index + 1} of ${total} · ${admin ? "Admin credit bypass" : "1 plan credit used"}`;
     await saveAd(sb, adId, { ...copy, film: { ...film, state: "rendering" }, pipelineStage: stage }, { status: "processing" });
     const refreshed = scenes.map(scene => scene.id === next.id ? { ...scene, prompt: renderingState } : scene);
     return { adId, status: "processing", stage, scenes: publicScenes(refreshed) };
