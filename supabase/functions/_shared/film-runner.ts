@@ -3,8 +3,9 @@ import { filmCreditCost, PRISM_CLIP_SECONDS, PRISM_MODEL_ID, validateFilmPlan } 
 import { cancelPrismClip, checkPrismClip, renewSogniResultUrl, submitPrismClip, submitStoryboardClip } from "./sogni-prism.ts";
 import { storyboardStartFrame } from "./storyboard-rules.ts";
 import { SOGNI_OUTPUT_WITHHELD } from "./sogni-result-rules.ts";
+import { referenceVideoDurationValid, type H3SceneSettings } from "./h3-scene-rules.ts";
 
-interface FilmSceneState {
+interface FilmSceneState extends H3SceneSettings {
   text?: string;
   prompt?: string;
   duration: number;
@@ -41,6 +42,7 @@ function publicScenes(rows: { id: string; index: number; prompt: unknown }[]) {
       error: state.error || null,
       startImageUrl: state.startImageUrl || null, endFrameUrl: state.endFrameUrl || null,
       referenceMode: state.referenceMode, sourceVideoUrl: state.sourceVideoUrl || null, imageAdId: state.imageAdId || null, pendingImageAdId: state.pendingImageAdId || null,
+      videoMode:state.videoMode, loras:state.loras || [], referenceVideoPath:state.referenceVideoPath || null, referenceVideoUrl:state.referenceVideoUrl || null, referenceVideoDuration:state.referenceVideoDuration || null,
     };
   });
 }
@@ -84,7 +86,7 @@ export async function downloadVideo(url: string, label: string, attempts = 3, de
   throw new Error(`${label} could not be downloaded (${lastError}).`);
 }
 
-export async function initializeFilm(sb: SupabaseClient, userId: string, adId: string, draft: { filmScenes: { prompt: string; duration: number; referenceMode?: "previous" | "custom" }[] }) {
+export async function initializeFilm(sb: SupabaseClient, userId: string, adId: string, draft: { filmScenes: (H3SceneSettings & { prompt: string; duration: number; referenceMode?: "previous" | "custom" })[] }) {
   const rows = draft.filmScenes.map((scene, index) => ({
     ad_id: adId,
     user_id: userId,
@@ -92,7 +94,7 @@ export async function initializeFilm(sb: SupabaseClient, userId: string, adId: s
     start_sec: index * PRISM_CLIP_SECONDS,
     end_sec: (index + 1) * PRISM_CLIP_SECONDS,
     image_status: "pending",
-    prompt: { text: scene.prompt.trim(), duration: scene.duration, status: "pending", workflowId: null, videoUrl: null, error: null, referenceMode: scene.referenceMode || (index > 0 ? "previous" : "custom") },
+    prompt: { text: scene.prompt.trim(), duration: scene.duration, videoMode:scene.videoMode || "first-frame", loras:scene.loras || [], status: "pending", workflowId: null, videoUrl: null, error: null, referenceMode: scene.referenceMode || (index > 0 ? "previous" : "custom") },
   }));
   const { error } = await sb.from("video_scenes").insert(rows);
   if (error) throw new Error("Could not save the film scene plan.");
@@ -157,16 +159,24 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
         return { adId, status: "failed", error, scenes: publicScenes(scenes) };
       }
     }
-    const draft = copy.draft as { aspectRatio?: string; productImages?: string[]; characterSnapshot?: { imagePaths?: string[] } };
+    const draft = copy.draft as { aspectRatio?: string; productImages?: string[]; characterId?: string; characterSnapshot?: { imagePaths?: string[] } };
     const referenceImages = [...(draft.productImages || [])];
-    if (!film.storyboard && draft.characterSnapshot?.imagePaths?.length) {
-      const { data: signed, error: signedError } = await sb.storage.from("character-references").createSignedUrls(draft.characterSnapshot.imagePaths, 3600);
+    let characterPaths = draft.characterSnapshot?.imagePaths || [];
+    if (film.storyboard && draft.characterId) {
+      const {data:character,error:characterError}=await sb.from("ugc_characters").select("image_paths").eq("id",draft.characterId).eq("user_id",userId).maybeSingle();
+      if(characterError || !character) throw new Error("The storyboard character is unavailable. Choose a saved character before rendering.");
+      characterPaths=character.image_paths;
+    }
+    if ((!film.storyboard || state.videoMode === "references") && characterPaths.length) {
+      const { data: signed, error: signedError } = await sb.storage.from("character-references").createSignedUrls(characterPaths, 3600);
       if (signedError || !signed || signed.some(image => image.error || !image.signedUrl)) throw new Error("Character references could not be renewed. Resume after checking the saved character photos.");
-      referenceImages.push(...signed.flatMap(image => image.signedUrl ? [image.signedUrl] : []));
+      const urls = signed.flatMap(image => image.signedUrl ? [image.signedUrl] : []);
+      if (film.storyboard) referenceImages.unshift(...urls); else referenceImages.push(...urls);
     }
     const previous = scenes.find(scene => scene.index === next.index - 1);
     const startImageUrl = film.storyboard ? storyboardStartFrame({ ...state, index: next.index }, previous ? { ...sceneState(previous), index: previous.index } : undefined) : null;
-    const job = film.storyboard && startImageUrl ? await submitStoryboardClip({ adId, sceneIndex: next.index, attempt: Number(state.attempt || 0), prompt: String(state.text || ""), startImageUrl, aspectRatio: String(draft.aspectRatio || "16:9"), duration: Number(state.duration || 15) }) : await submitPrismClip({
+    if (film.storyboard && state.videoMode === "references" && state.referenceVideoUrl && (!state.referenceVideoPath?.startsWith(`${userId}/`) || !referenceVideoDurationValid(Number(state.referenceVideoDuration)))) throw new Error("Save a verified MP4 reference shorter than 15 seconds before rendering.");
+    const job = film.storyboard && startImageUrl ? await submitStoryboardClip({ adId, sceneIndex: next.index, attempt: Number(state.attempt || 0), prompt: String(state.text || ""), startImageUrl, imageUrls:referenceImages, videoMode:state.videoMode, loras:state.loras, referenceVideoUrl:state.referenceVideoUrl, aspectRatio: String(draft.aspectRatio || "16:9"), duration: Number(state.duration || 15) }) : await submitPrismClip({
       adId,
       sceneIndex: next.index,
       prompt: String(state.text || state.prompt || ""),

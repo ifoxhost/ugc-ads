@@ -2,8 +2,10 @@ import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@4";
 import { advanceFilm } from "./film-runner.ts";
 import { storyboardFramePath, storyboardStartFrame } from "./storyboard-rules.ts";
+import { mp4MovieDuration, validateH3Loras } from "./h3-scene-rules.ts";
+import { loadH3Loras } from "./sogni-prism.ts";
 
-const Input = z.object({ action: z.enum(["storyboard-status", "storyboard-save", "storyboard-render", "storyboard-frame"]), adId: z.string().uuid(), index: z.number().int().min(0).max(39).optional(), prompt: z.string().trim().min(1).max(7000).optional(), referenceMode: z.enum(["previous", "custom"]).optional(), imageAdId: z.string().uuid().optional(), path: z.string().max(300).optional(), videoUrl: z.string().url().optional() });
+const Input = z.object({ action: z.enum(["storyboard-status", "storyboard-save", "storyboard-render", "storyboard-frame"]), adId: z.string().uuid(), index: z.number().int().min(0).max(39).optional(), prompt: z.string().trim().min(1).max(7000).optional(), referenceMode: z.enum(["previous", "custom"]).optional(), imageAdId: z.string().uuid().optional(), path: z.string().max(300).optional(), videoUrl: z.string().url().optional(), videoMode: z.enum(["first-frame", "references"]).optional(), loras: z.array(z.object({id:z.string().min(1).max(100),strength:z.number().finite()})).max(8).optional(), referenceVideoPath:z.string().max(300).nullable().optional() });
 export async function handleStoryboard(sb: SupabaseClient, userId: string, body: unknown) {
   const parsed = Input.safeParse(body);
   if (!parsed.success) throw Object.assign(new Error("Choose a valid storyboard, scene and reference."), { statusCode: 400 });
@@ -38,16 +40,32 @@ export async function handleStoryboard(sb: SupabaseClient, userId: string, body:
     return { endFrameUrl: frameUrl };
   }
   if (input.action === "storyboard-save") {
+    const mode = input.videoMode || state.videoMode || "first-frame";
+    if (input.loras?.length) validateH3Loras(input.loras, await loadH3Loras(mode));
+    let videoPatch = {};
+    if (input.referenceVideoPath === null) videoPatch = {referenceVideoPath:null,referenceVideoUrl:null,referenceVideoDuration:null};
+    else if (input.referenceVideoPath && input.referenceVideoPath !== state.referenceVideoPath) {
+      const path = input.referenceVideoPath;
+      if (!path.startsWith(`${userId}/`) || path.split("/").length !== 2 || path.includes("..") || !/\.mp4$/i.test(path)) throw new Error("Choose an MP4 uploaded to your account.");
+      const file = path.split("/")[1];
+      const {data:files,error:fileError} = await sb.storage.from("product-images").list(userId,{search:file});
+      const stored = files?.find(f=>f.name===file);
+      if (fileError || !stored || stored.metadata?.mimetype !== "video/mp4" || !Number(stored.metadata?.size) || Number(stored.metadata.size) > 50 * 1024 * 1024) throw new Error("Use an MP4 reference up to 50 MB.");
+      const {data:blob,error:downloadError} = await sb.storage.from("product-images").download(path);
+      if (downloadError || !blob || blob.size > 50 * 1024 * 1024) throw new Error("Could not verify the uploaded video reference.");
+      const duration = mp4MovieDuration(new Uint8Array(await blob.arrayBuffer()));
+      videoPatch = {referenceVideoPath:path,referenceVideoUrl:sb.storage.from("product-images").getPublicUrl(path).data.publicUrl,referenceVideoDuration:duration};
+    }
     if (input.imageAdId) {
       const { data: image } = await sb.from("generated_ads").select("generated_image_url,status,ad_copy").eq("id", input.imageAdId).eq("user_id", userId).maybeSingle();
       if (!image || image.ad_copy?.draft?.storyboardScene !== scene.index || image.ad_copy?.draft?.storyboardId !== ad.id) throw new Error("Choose an image generated for this scene.");
       if (image.status === "completed" && image.generated_image_url) frameUrl = image.generated_image_url;
       else if (!["processing", "finalizing"].includes(image.status)) throw new Error("This scene image failed. Keep the current reference or generate a new image.");
     }
-    const updated = { ...state, ...(input.prompt ? { text: input.prompt } : {}), ...(input.referenceMode ? { referenceMode: input.referenceMode } : {}), ...(input.imageAdId ? { pendingImageAdId: frameUrl ? null : input.imageAdId } : {}), ...(frameUrl ? { startImageUrl: frameUrl, referenceMode: "custom", imageAdId: input.imageAdId || null, pendingImageAdId: null } : {}) };
+    const updated = { ...state, ...videoPatch, ...(input.videoMode ? {videoMode:input.videoMode}:{}), ...(input.loras ? {loras:input.loras}:{}), ...(input.prompt ? { text: input.prompt } : {}), ...(input.referenceMode ? { referenceMode: input.referenceMode } : {}), ...(input.imageAdId ? { pendingImageAdId: frameUrl ? null : input.imageAdId } : {}), ...(frameUrl ? { startImageUrl: frameUrl, referenceMode: "custom", imageAdId: input.imageAdId || null, pendingImageAdId: null } : {}) };
     const { error: saved } = await sb.from("video_scenes").update({ prompt: updated }).eq("id", scene.id).eq("user_id", userId);
     if (saved) throw new Error("Could not save the scene.");
-    const filmScenes = (copy.draft?.filmScenes || []).map((s: Record<string, unknown>, index: number) => index === scene.index ? { ...s, prompt: updated.text, startImageUrl: updated.startImageUrl || null, referenceMode: updated.referenceMode, imageAdId: updated.pendingImageAdId || updated.imageAdId || null } : s);
+    const filmScenes = (copy.draft?.filmScenes || []).map((s: Record<string, unknown>, index: number) => index === scene.index ? { ...s, prompt: updated.text, videoMode:updated.videoMode, loras:updated.loras || [], referenceVideoPath:updated.referenceVideoPath || null, referenceVideoUrl:updated.referenceVideoUrl || null, referenceVideoDuration:updated.referenceVideoDuration || null, startImageUrl: updated.startImageUrl || null, referenceMode: updated.referenceMode, imageAdId: updated.pendingImageAdId || updated.imageAdId || null } : s);
     const { error: draftError } = await sb.from("generated_ads").update({ad_copy:{...copy,draft:{...copy.draft,storyboardId:ad.id,filmScenes}}}).eq("id",ad.id).eq("user_id",userId);
     if (draftError) throw new Error("Scene saved but draft could not be updated. Refresh before editing again.");
     return { saved: true };

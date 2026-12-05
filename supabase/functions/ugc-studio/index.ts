@@ -15,14 +15,14 @@ import { generateFluxImage, synthesizeVoice, submitTalkingVideo, checkTalkingVid
 import { validateCharacterPaths, characterDirection } from "../_shared/ugc-characters.ts";
 import { buildMotionEdit, checkMotionRender, MOTION_CREDIT_COST, motionCaptions, motionShotDirections, submitMotionRender, validateMotionScript } from "../_shared/motion-ad.ts";
 import { createFilmPlanShell, filmCreditCost, PRISM_MODEL_ID } from "../_shared/long-film.ts";
-import { sogniConfigured } from "../_shared/sogni-prism.ts";
+import { sogniConfigured, loadH3Loras } from "../_shared/sogni-prism.ts";
 import { advanceFilm, filmStartValidation, initializeFilm, resumeFilm } from "../_shared/film-runner.ts";
 import { prepareBrowserFilm, beginBrowserFilmUpload, completeBrowserFilm } from "../_shared/browser-film.ts";
 import { handleStoryboard } from "../_shared/storyboard.ts";
 import type {} from "../_shared/ai-gateway/models.d.ts";
 const Script = z.object({ angle: z.string(), hook: z.string(), body: z.string(), cta: z.string(), caption: z.string() });
 const Cinema=z.object({title:z.string().trim().max(200),synopsis:z.string().trim().max(2000),genre:z.string().max(100),screenplay:z.string().max(20000),location:z.string().max(200),camera:z.string().max(200),lighting:z.string().max(200),subject:z.string().max(2000)});
-const Draft = z.object({creationMode:z.enum(["ad","film","video"]).default("ad"),cinema:Cinema.optional(),seedreamConsent:z.boolean().default(false), productName:z.string().trim().max(200), productUrl:z.string().max(1000).default(""), audience:z.string().max(1000), benefit:z.string().max(2000), offer:z.string().max(500), cta:z.string().max(300), productImages:z.array(z.string().url().refine(v=>v.startsWith("https://"))).max(6), scripts:z.array(Script).max(3), hooks:z.array(z.string()).max(5), selectedScript:z.number().int().min(0).max(2), demographics:z.object({gender:z.string(),bodyBuild:z.string(),ageRange:z.string(),ethnicity:z.array(z.string()).max(8)}), setting:z.string().max(200), tone:z.string().max(100), framework:z.string().max(100), aspectRatio:z.enum(["9:16","1:1","16:9","4:5"]), mediaType:z.enum(["image","video","motion","film"]), imageStyle:z.string().max(100), imageEngine:z.enum(["gemini","flux","seedream"]).default("gemini"), customDirection:z.string().max(2000), motionDuration:z.union([z.literal(15),z.literal(30)]).default(30), motionVoiceover:z.boolean().default(true), filmDuration:z.union([z.literal(60),z.literal(180),z.literal(300),z.literal(600)]).default(60), filmScenes:z.array(z.object({prompt:z.string().min(1).max(7000),duration:z.number().int().min(5).max(15)})).max(40).default([]), activeFilmId:z.string().uuid().nullable().optional(), characterId:z.string().uuid().nullable().optional() });
+const Draft = z.object({creationMode:z.enum(["ad","film","video"]).default("ad"),cinema:Cinema.optional(),seedreamConsent:z.boolean().default(false), productName:z.string().trim().max(200), productUrl:z.string().max(1000).default(""), audience:z.string().max(1000), benefit:z.string().max(2000), offer:z.string().max(500), cta:z.string().max(300), productImages:z.array(z.string().url().refine(v=>v.startsWith("https://"))).max(6), scripts:z.array(Script).max(3), hooks:z.array(z.string()).max(5), selectedScript:z.number().int().min(0).max(2), demographics:z.object({gender:z.string(),bodyBuild:z.string(),ageRange:z.string(),ethnicity:z.array(z.string()).max(8)}), setting:z.string().max(200), tone:z.string().max(100), framework:z.string().max(100), aspectRatio:z.enum(["9:16","1:1","16:9","4:5"]), mediaType:z.enum(["image","video","motion","film"]), imageStyle:z.string().max(100), imageEngine:z.enum(["gemini","flux","seedream"]).default("gemini"), customDirection:z.string().max(2000), motionDuration:z.union([z.literal(15),z.literal(30)]).default(30), motionVoiceover:z.boolean().default(true), filmDuration:z.union([z.literal(60),z.literal(180),z.literal(300),z.literal(600)]).default(60), filmScenes:z.array(z.object({prompt:z.string().min(1).max(7000),duration:z.number().int().min(5).max(15),videoMode:z.enum(["first-frame","references"]).optional(),loras:z.array(z.object({id:z.string().min(1).max(100),strength:z.number().finite()})).max(8).optional()})).max(40).default([]), activeFilmId:z.string().uuid().nullable().optional(), characterId:z.string().uuid().nullable().optional() });
 const CharacterInput = z.discriminatedUnion("action", [
  z.object({action:z.literal("characters-list")}),
  z.object({action:z.literal("character-save"),id:z.string().uuid().optional(),name:z.string().trim().min(1).max(100),imagePaths:z.array(z.string().min(1).max(300)).min(1).max(3)}),
@@ -40,6 +40,11 @@ Deno.serve(async req=>{
   const ownerEmail=(Deno.env.get("OWNER_LOGIN_EMAIL")||"").trim().toLowerCase();
   if(!ownerEmail||user.email?.trim().toLowerCase()!==ownerEmail) return json({error:"This studio is private to the account owner."},403);
   const body=await req.json();
+  if (body?.action === "h3-loras") {
+   const mode=z.enum(["first-frame","references"]).safeParse(body.mode);
+   if(!mode.success) return json({error:"Choose a valid H3 scene mode."},400);
+   return json({loras:await loadH3Loras(mode.data)});
+  }
   if (["storyboard-status","storyboard-save","storyboard-render","storyboard-frame"].includes(body?.action)) return json(await handleStoryboard(sb,user.id,body));
   if (["film-assembly-info", "film-assembly-upload", "film-assembly-complete"].includes(body?.action)) {
    const input=z.object({action:z.enum(["film-assembly-info","film-assembly-upload","film-assembly-complete"]),adId:z.string().uuid(),path:z.string().max(300).optional()}).safeParse(body);

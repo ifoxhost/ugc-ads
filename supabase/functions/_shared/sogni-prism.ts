@@ -2,6 +2,7 @@ import { enforceVisualQuality } from "./visual-quality.ts";
 import { PRISM_MODEL_ID, prismDimensions } from "./long-film.ts";
 import { sogniResultCoordinates, sogniResultWithheld, SOGNI_OUTPUT_WITHHELD, withheldMessage } from "./sogni-result-rules.ts";
 import { STORYBOARD_SELECTOR } from "./storyboard-rules.ts";
+import { compatibleH3Loras, h3SceneModel, validateH3Loras, type H3SceneSettings } from "./h3-scene-rules.ts";
 
 const SOGNI_GATEWAY = "https://connector-gateway.lovable.dev/udc_sogni_ai";
 
@@ -137,20 +138,33 @@ export async function inspectSogniArtifact(artifact: unknown, model: string): Pr
   return sogniResultWithheld(payload?.data?.project, target.resultId) ? withheldMessage(model) : null;
 }
 
-export function storyboardWorkflowBody(options: { prompt: string; startImageUrl: string; aspectRatio: string; duration: number }) {
+export async function loadH3Loras(mode: "first-frame" | "references") {
+  const model = h3SceneModel(mode);
+  return compatibleH3Loras(await sogniRequest(`/v1/loras/comfy?modelId=${encodeURIComponent(model)}`, {}, "H3 fine-tunes"), model);
+}
+
+export function storyboardWorkflowBody(options: H3SceneSettings & { prompt: string; startImageUrl: string; aspectRatio: string; duration: number; imageUrls?: string[] }) {
+  const referenceMode = options.videoMode === "references";
+  const images = [...new Set([options.startImageUrl, ...(referenceMode ? options.imageUrls || [] : [])])].slice(0, 9);
+  const loras = options.loras || [];
+  const triggers = [loras.some(l => l.id === "h3-realism-people" && l.strength !== 0) ? "r34l1sm" : "", loras.some(l => l.id === "h3-vh5tape-vhs" && l.strength !== 0) ? "vh5tape" : ""].filter(Boolean).join(", ");
+  const prompt = referenceMode ? `Use <Picture 1> as the opening composition reference. Preserve each supplied character's identity, wardrobe, lighting and environment; change only what the scene direction requires. ${options.referenceVideoUrl ? "Use <Video 1> as a loose character and motion reference, not a replacement scene." : ""} Scene direction: ${options.prompt}` : `Use the supplied image as the exact opening frame. Continue its character identity, wardrobe, pose, lighting and environment; change only what the scene direction requires. Scene direction: ${options.prompt}`;
   return {
-    input: { title: "Storyboard scene", steps: [{ id: "clip", toolName: "animate_photo", arguments: {
-      videoModel: STORYBOARD_SELECTOR, sourceImageIndex: -1, duration: options.duration,
-      prompt: `How the reference pictures align with the target video — Picture 1 aligns with the 0.00-second mark of the target video.\n\nintegrated_multimodal_description: [Shot 1] ${enforceVisualQuality(`Use the supplied image as the exact opening frame. Continue its character identity, wardrobe, pose, lighting and environment; change only what the scene direction requires. Scene direction: ${options.prompt}`, true)}\noverall_soundscape: Natural scene sound and any dialogue explicitly requested in the scene direction.\nnon_diegetic_music: None.`,
+    input: { title: "Storyboard scene", steps: [{ id: "clip", toolName: referenceMode ? "generate_video" : "animate_photo", arguments: {
+      videoModel: referenceMode ? "minimax-h3-r2v" : STORYBOARD_SELECTOR,
+      ...(referenceMode ? { referenceImageIndices: images.map((_, i) => -(i + 1)), ...(options.referenceVideoUrl ? { referenceVideoIndices: [-1] } : {}) } : { sourceImageIndex: -1 }), duration: options.duration,
+      ...(loras.length ? { loras: loras.map(l => l.id), loraStrengths: loras.map(l => l.strength) } : {}),
+      prompt: `${triggers ? `${triggers}, ` : ""}${referenceMode ? "" : "How the reference pictures align with the target video — Picture 1 aligns with the 0.00-second mark of the target video.\n\n"}integrated_multimodal_description: [Shot 1] ${enforceVisualQuality(prompt, true)}\noverall_soundscape: Natural scene sound and any dialogue explicitly requested in the scene direction.\nnon_diegetic_music: None.`,
       ...prismDimensions(options.aspectRatio), generateAudio: true,
     } }] },
-    media_references: [{ kind: "image", url: options.startImageUrl }],
+    media_references: [...images.map(url => ({ kind: "image", url })), ...(referenceMode && options.referenceVideoUrl ? [{ kind: "video", url: options.referenceVideoUrl }] : [])],
     billing_mode: "auto", token_type: "auto", confirm_cost: true, app_source: "ugc-ads-studio",
     safe_content_filter: true,
   };
 }
 
-export async function submitStoryboardClip(options: { adId: string; sceneIndex: number; attempt: number; prompt: string; startImageUrl: string; aspectRatio: string; duration: number }) {
+export async function submitStoryboardClip(options: H3SceneSettings & { adId: string; sceneIndex: number; attempt: number; prompt: string; startImageUrl: string; aspectRatio: string; duration: number; imageUrls?: string[] }) {
+  if (options.loras?.length) validateH3Loras(options.loras, await loadH3Loras(options.videoMode || "first-frame"));
   const payload = await sogniRequest("/v1/creative-agent/workflows", { method: "POST", headers: { "Idempotency-Key": prismIdempotencyKey(options.adId, options.sceneIndex, options.attempt) }, body: JSON.stringify(storyboardWorkflowBody(options)) });
   const workflowId = payload?.data?.workflow?.workflowId;
   if (typeof workflowId !== "string" || !workflowId) throw new Error("Sogni did not return a scene job. No plan credit was charged.");

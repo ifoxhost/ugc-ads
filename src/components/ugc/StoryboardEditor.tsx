@@ -15,6 +15,8 @@ import ImageEnginePicker from "./ImageEnginePicker";
 import BrowserFilmAssembler from "./BrowserFilmAssembler";
 import { captureLastFrame } from "./storyboard-frame";
 import SubscriptionPlansDialog from "@/components/SubscriptionPlansDialog";
+import H3SceneSettings from "./H3SceneSettings";
+import type { H3SceneSettings as SceneSettings } from "../../../supabase/functions/_shared/h3-scene-rules";
 
 export default function StoryboardEditor({ draft, onChange, onRefresh }: { draft: StudioDraft; onChange: (patch: Partial<StudioDraft>) => void; onRefresh?: () => Promise<void> }) {
   const { user } = useAuth();
@@ -102,7 +104,8 @@ export default function StoryboardEditor({ draft, onChange, onRefresh }: { draft
   async function saveScene(extra: Record<string, unknown> = {}, index = focused) {
     const scene = latest.current.filmScenes[index];
     if (!scene) throw new Error("Choose a scene.");
-    await invoke("storyboard-save", { index, prompt: scene.prompt, ...extra });
+    const stored = scenes.find(s => s.index === index);
+    await invoke("storyboard-save", { index, prompt: scene.prompt, videoMode:scene.videoMode || stored?.videoMode || "first-frame", loras:scene.loras ?? stored?.loras ?? [], ...(scene.referenceVideoPath !== undefined ? {referenceVideoPath:scene.referenceVideoPath}:{}), ...extra });
   }
   async function image(index = focused) {
     await saveScene({}, index);
@@ -155,6 +158,16 @@ export default function StoryboardEditor({ draft, onChange, onRefresh }: { draft
     if (!/^(image\/png|image\/jpeg|image\/webp)$/.test(file.type) || file.size > 10 * 1024 * 1024) throw new Error("Use PNG, JPG or WEBP up to 10 MB.");
     await saveScene({ path: await uploadFrame(file, file.type === "image/jpeg" ? "jpg" : file.type.split("/")[1]) });
   }
+  async function replaceVideo(file: File) {
+    if (file.type !== "video/mp4" || file.size > 50 * 1024 * 1024) throw new Error("Use an MP4 reference up to 50 MB, shorter than 15 seconds.");
+    const path = await uploadFrame(file, "mp4");
+    try { await saveScene({ referenceVideoPath:path, videoMode:"references" }); }
+    catch (e) { await supabase.storage.from("product-images").remove([path]); throw e; }
+    onChange({filmScenes:latest.current.filmScenes.map((s,index)=>index===focused?{...s,videoMode:"references",referenceVideoPath:path}:s)});
+  }
+  function settings(patch: SceneSettings) {
+    onChange({filmScenes:draft.filmScenes.map((s,index)=>index===focused?{...s,...patch}:s)});
+  }
   function edit(value: string) { onChange({ filmScenes: draft.filmScenes.map((s, index) => index === focused ? { ...s, prompt: value } : s) }); }
   if (!draft.filmScenes.length) return null;
   if (draft.activeFilmId && !id) return <div className="border-t border-border pt-5"><Button variant="outline" onClick={() => onChange({ activeFilmId: null, storyboardId: null, filmScenes: draft.filmScenes.map(s => ({ prompt: s.prompt, duration: s.duration })) })}><Plus className="mr-2 h-4 w-4"/>New storyboard from this plan</Button></div>;
@@ -167,6 +180,7 @@ export default function StoryboardEditor({ draft, onChange, onRefresh }: { draft
       <div className="grid gap-5 xl:grid-cols-2"><div className="min-w-0 space-y-3"><div className="flex items-center justify-between"><Label>Scene {focused + 1} · Opening frame</Label>{auto && <Badge variant="outline"><Link2 className="mr-1 h-3 w-3"/>Previous scene</Badge>}</div><div className="flex aspect-video w-full items-center justify-center overflow-hidden rounded-md border border-border bg-secondary">{preview ? <img src={preview} alt={`Scene ${focused + 1} start frame preview`} className="h-full w-full object-contain"/> : <ImageIcon className="h-10 w-10 text-muted-foreground"/>}</div>{focused > 0 && <Select disabled={disabled} value={auto ? "previous" : "custom"} onValueChange={value => void act(() => saveScene({ referenceMode: value }))}><SelectTrigger aria-label="Opening frame source"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="previous">Previous scene’s last frame</SelectItem><SelectItem value="custom">Custom scene image</SelectItem></SelectContent></Select>}
       <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={disabled || draft.imageEngine === "seedream" && !draft.seedreamConsent} onClick={() => void act(() => image())}><ImageIcon className="mr-2 h-4 w-4"/>{saved?.startImageUrl ? "Regenerate image" : "Generate scene image"}</Button><Button variant="outline" asChild disabled={disabled}><label className={disabled ? "pointer-events-none" : "cursor-pointer"}><Upload className="mr-2 h-4 w-4"/>Replace reference<input aria-label={`Replace scene ${focused + 1} reference`} className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" disabled={disabled} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; void act(() => replace(file)); }}/></label></Button></div>
       </div><div className="min-w-0 space-y-3"><Label htmlFor={`storyboard-prompt-${focused}`}>Scene {focused + 1} direction</Label><Textarea id={`storyboard-prompt-${focused}`} value={selected?.prompt || ""} disabled={disabled} maxLength={7000} rows={6} onChange={event => edit(event.target.value)}/><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={disabled} onClick={() => void act(() => saveScene())}><Save className="mr-2 h-4 w-4"/>Save scene</Button><Button disabled={disabled || !preview} onClick={() => void act(async () => { await saveScene(); const data = await invoke("storyboard-render", { index: focused }); setScenes(data.scenes || []); setStatus(data.status); setStage(data.stage || "Scene queued"); })}>{busy === focused ? <Loader2 className="mr-2 h-4 w-4 animate-spin"/> : <Film className="mr-2 h-4 w-4"/>}{saved?.status === "done" ? "Regenerate video" : "Render scene video"} · 1 credit</Button></div>{saved?.videoUrl && <video key={saved.videoUrl} src={saved.videoUrl} controls playsInline className="aspect-video w-full rounded-md border border-border bg-secondary"/>}{saved?.videoUrl && !saved.endFrameUrl && saved.status === "done" && <Button variant="outline" disabled={disabled} onClick={() => void act(() => saveLastFrame(saved))}><Link2 className="mr-2 h-4 w-4"/>Retry continuation frame</Button>}{saved?.sourceVideoUrl && previous?.videoUrl !== saved.sourceVideoUrl && <p className="text-sm text-destructive">Previous scene changed. Regenerate this clip to restore continuity.</p>}{saved?.error && <p role="alert" className="text-sm text-destructive">{saved.error}</p>}</div></div>
+      <H3SceneSettings value={{...saved,...selected,referenceVideoUrl:selected?.referenceVideoPath === null ? null : saved?.referenceVideoUrl ?? selected?.referenceVideoUrl}} onChange={settings} onVideo={file => void act(() => replaceVideo(file))} disabled={disabled}/>
       <ImageEnginePicker draft={draft} onChange={onChange} disabled={disabled}/>
       {scenes.length > 0 && scenes.every(s => s.status === "done") && status !== "completed" && <BrowserFilmAssembler adId={id} onSaved={async () => { await load(); await onRefresh?.(); }}/>} {status === "completed" && <Badge>Saved to Library</Badge>}
     </>}

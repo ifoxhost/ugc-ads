@@ -1,7 +1,8 @@
 import type { DemographicOptions } from "./ModelDemographics";
+import type { H3SceneSettings } from "../../../supabase/functions/_shared/h3-scene-rules";
 export const UGC_FRAMEWORKS = ["Creator story", "Unboxing", "Problem / solution", "3 reasons why", "Before & after", "Aesthetic routine"];
 export interface AdScript { angle: string; hook: string; body: string; cta: string; caption: string }
-export interface FilmScenePlan { prompt: string; duration: number; startImageUrl?: string | null; imageAdId?: string | null; referenceMode?: "previous" | "custom" }
+export interface FilmScenePlan extends H3SceneSettings { prompt: string; duration: number; startImageUrl?: string | null; imageAdId?: string | null; referenceMode?: "previous" | "custom" }
 export interface FilmSceneStatus extends FilmScenePlan { id: string; index: number; status: string; videoUrl?: string | null; error?: string | null; endFrameUrl?: string | null; sourceVideoUrl?: string | null; pendingImageAdId?: string | null }
 export interface StudioDraft {
   creationMode?: "ad" | "film" | "video";
