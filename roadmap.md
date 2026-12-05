@@ -1,4 +1,5 @@
 # UGC Ads Studio
+- [ ] Replace Shotstack film joining with FFmpeg on Google Cloud Run, preserve stored clips/native audio and resume behavior, and verify a joined MP4; waiting for Google Cloud connection and approval of the named deployment resources.
 - [x] Add identity-preserving Seedream reference conditioning and uploaded/generated photo imports into new or existing private reusable characters; deployed and 45 rule tests passed.
 - [ ] Verify the new reference import/save/reuse flow while signed in: blocked because permission to create a test session was declined.
 - [x] Fix screenplay/film-plan JSON crashes with refusal-aware stream handling and safe errors; 9 tests passed and a real owner-session screenplay returned HTTP 200 and appeared in the wizard.
