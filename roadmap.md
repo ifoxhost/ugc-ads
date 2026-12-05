@@ -1,5 +1,6 @@
 # UGC Ads Studio
-- [ ] Preserve uploaded identities in additional Seedream references and allow uploaded/generated photos to be saved into new or existing reusable characters; verify private save and reuse.
+- [x] Add identity-preserving Seedream reference conditioning and uploaded/generated photo imports into new or existing private reusable characters; deployed and 45 rule tests passed.
+- [ ] Verify the new reference import/save/reuse flow while signed in: blocked because permission to create a test session was declined.
 - [x] Fix screenplay/film-plan JSON crashes with refusal-aware stream handling and safe errors; 9 tests passed and a real owner-session screenplay returned HTTP 200 and appeared in the wizard.
 - [x] Distinguish film/video forms from ad forms and apply natural-realism guidance; owner-session narrative planning and mobile/desktop forms verified.
 - [x] Add Seedream 5.5 Uncensored through Sogni with opt-in, reference support, durable jobs and status/error handling; catalog and real Premium Spark rejection verified.
