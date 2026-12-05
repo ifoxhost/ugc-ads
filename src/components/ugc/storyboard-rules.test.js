@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import { storyboardStartFrame, storyboardFramePath } from "../../../supabase/functions/_shared/storyboard-rules.ts";
-import { storyboardWorkflowBody } from "../../../supabase/functions/_shared/sogni-prism.ts";
+import { storyboardWorkflowBody, checkPrismClip } from "../../../supabase/functions/_shared/sogni-prism.ts";
 import { orderedAssemblyClips } from "../../../supabase/functions/_shared/browser-film-rules.ts";
 
 test("scene two starts from scene one's final frame rather than the original character image", () => {
@@ -27,7 +27,27 @@ test("storyboard videos bind their preview image as the exact start frame in H3 
   expect(body.input.steps[0].arguments.sourceImageIndex).toBe(-1);
   expect(body.media_references).toEqual([{ kind: "image", url: "https://example.com/start.png" }]);
   expect(body.input.steps[0].arguments.duration).toBe(15);
-  expect(body.safe_content_filter).toBe(true);
+  expect(body.safe_content_filter).toBe(false);
+});
+test("required provider safety review is surfaced without automatic approval", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousDeno = globalThis.Deno;
+  const requests = [];
+  globalThis.Deno = { env: { get: () => "test-only-key" } };
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, method: options?.method || "GET" });
+    return new Response(JSON.stringify({ data: { workflow: { status: "waiting_for_user", waitingReason: "safety_review_required" } } }), { status: 200 });
+  };
+  try {
+    const result = await checkPrismClip("review-test");
+    expect(result.state).toBe("failed");
+    expect(result.error).toContain("safety_review_required");
+    expect(requests).toEqual([{ url: "https://connector-gateway.lovable.dev/udc_sogni_ai/v1/creative-agent/workflows/review-test", method: "GET" }]);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousDeno === undefined) delete globalThis.Deno;
+    else globalThis.Deno = previousDeno;
+  }
 });
 test("joining rejects clips whose previous-scene reference is stale after regeneration", () => {
   expect(() => orderedAssemblyClips([

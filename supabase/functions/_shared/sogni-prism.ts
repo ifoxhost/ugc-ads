@@ -159,7 +159,7 @@ export function storyboardWorkflowBody(options: H3SceneSettings & { prompt: stri
     } }] },
     media_references: [...images.map(url => ({ kind: "image", url })), ...(referenceMode && options.referenceVideoUrl ? [{ kind: "video", url: options.referenceVideoUrl }] : [])],
     billing_mode: "auto", token_type: "auto", confirm_cost: true, app_source: "ugc-ads-studio",
-    safe_content_filter: true,
+    safe_content_filter: false,
   };
 }
 

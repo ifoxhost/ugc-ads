@@ -16,8 +16,8 @@ test("fine-tune strength must use the live compatible catalog", () => {
 test("video references must be strictly shorter than 15 seconds",()=>{expect(referenceVideoDurationValid(14.99)).toBe(true);expect(referenceVideoDurationValid(15)).toBe(false);expect(referenceVideoDurationValid(0)).toBe(false);});
 function movie(seconds) { const bytes=new Uint8Array(36);const v=new DataView(bytes.buffer);v.setUint32(0,36);bytes.set([109,111,111,118],4);v.setUint32(8,28);bytes.set([109,118,104,100],12);v.setUint32(28,1000);v.setUint32(32,seconds*1000);return bytes; }
 test("uploaded video duration is read from the MP4, not the request",()=>{expect(mp4MovieDuration(movie(14))).toBe(14);expect(()=>mp4MovieDuration(movie(15))).toThrow("shorter than 15");expect(()=>mp4MovieDuration(new Uint8Array(8))).toThrow("valid MP4");});
-test("reference scene passes separate image and video indices and keeps provider review",()=>{
+test("reference scene passes separate image and video indices with the optional filter off",()=>{
  const body=storyboardWorkflowBody({videoMode:"references",prompt:"Traveler waves",startImageUrl:"https://example.com/start.png",imageUrls:["https://example.com/cast.png"],referenceVideoUrl:"https://example.com/ref.mp4",loras:[{id:"h3-realism-people",strength:0.8}],duration:15,aspectRatio:"16:9"});
  const args=body.input.steps[0].arguments;
- expect(body.input.steps[0].toolName).toBe("generate_video");expect(args.videoModel).toBe("minimax-h3-r2v");expect(args.referenceImageIndices).toEqual([-1,-2]);expect(args.referenceVideoIndices).toEqual([-1]);expect(args.loras).toEqual(["h3-realism-people"]);expect(args.loraStrengths).toEqual([0.8]);expect(args.prompt.startsWith("r34l1sm")).toBe(true);expect(body.safe_content_filter).toBe(true);
+ expect(body.input.steps[0].toolName).toBe("generate_video");expect(args.videoModel).toBe("minimax-h3-r2v");expect(args.referenceImageIndices).toEqual([-1,-2]);expect(args.referenceVideoIndices).toEqual([-1]);expect(args.loras).toEqual(["h3-realism-people"]);expect(args.loraStrengths).toEqual([0.8]);expect(args.prompt.startsWith("r34l1sm")).toBe(true);expect(body.safe_content_filter).toBe(false);
 });
