@@ -4,9 +4,16 @@ import { advanceFilm } from "./film-runner.ts";
 import { storyboardFramePath, storyboardStartFrame } from "./storyboard-rules.ts";
 import { mp4MovieDuration, validateH3Loras } from "./h3-scene-rules.ts";
 import { loadH3Loras } from "./sogni-prism.ts";
+import { withFilmWorkerLease } from "./film-worker-lease.ts";
 
-const Input = z.object({ action: z.enum(["storyboard-status", "storyboard-save", "storyboard-render", "storyboard-frame"]), adId: z.string().uuid(), index: z.number().int().min(0).max(39).optional(), prompt: z.string().trim().min(1).max(7000).optional(), referenceMode: z.enum(["previous", "custom"]).optional(), imageAdId: z.string().uuid().optional(), path: z.string().max(300).optional(), videoUrl: z.string().url().optional(), videoMode: z.enum(["first-frame", "references"]).optional(), loras: z.array(z.object({id:z.string().min(1).max(100),strength:z.number().finite()})).max(8).optional(), referenceVideoPath:z.string().max(300).nullable().optional() });
-export async function handleStoryboard(sb: SupabaseClient, userId: string, body: unknown) {
+const Input = z.object({ action: z.enum(["storyboard-status", "storyboard-save", "storyboard-render", "storyboard-frame", "storyboard-batch", "storyboard-stop"]), regenerate: z.boolean().optional(), adId: z.string().uuid(), index: z.number().int().min(0).max(39).optional(), prompt: z.string().trim().min(1).max(7000).optional(), referenceMode: z.enum(["previous", "custom"]).optional(), imageAdId: z.string().uuid().optional(), path: z.string().max(300).optional(), videoUrl: z.string().url().optional(), videoMode: z.enum(["first-frame", "references"]).optional(), loras: z.array(z.object({id:z.string().min(1).max(100),strength:z.number().finite()})).max(8).optional(), referenceVideoPath:z.string().max(300).nullable().optional() });
+export async function handleStoryboard(sb: SupabaseClient, userId: string, body: unknown, leaseHeld = false): Promise<any> {
+  const parsed = Input.safeParse(body);
+  if (!parsed.success) throw Object.assign(new Error("Choose a valid storyboard, scene and reference."), { statusCode: 400 });
+  if (leaseHeld || parsed.data.action === "storyboard-status") return handleStoryboardUnlocked(sb, userId, body, leaseHeld);
+  return withFilmWorkerLease(sb, userId, parsed.data.adId, () => handleStoryboardUnlocked(sb, userId, body, false));
+}
+async function handleStoryboardUnlocked(sb: SupabaseClient, userId: string, body: unknown, fromWorker: boolean): Promise<any> {
   const parsed = Input.safeParse(body);
   if (!parsed.success) throw Object.assign(new Error("Choose a valid storyboard, scene and reference."), { statusCode: 400 });
   const input = parsed.data;
@@ -17,10 +24,26 @@ export async function handleStoryboard(sb: SupabaseClient, userId: string, body:
   if (sceneError || !scenes?.length) throw new Error("Could not load the storyboard.");
   if (input.action === "storyboard-status") {
     if (ad.status === "completed") return { adId: ad.id, status: "completed", scenes: scenes.map(s => ({ ...s.prompt, prompt: s.prompt.text, index: s.index, id: s.id })) };
-    if (scenes.some(s => s.prompt.status === "rendering") || copy.film.selectedScene !== null && copy.film.selectedScene !== undefined) return advanceFilm(sb, userId, ad.id);
-    return { adId: ad.id, status: scenes.every(s => s.prompt.status === "done") ? "awaiting_assembly" : "storyboard_review", scenes: scenes.map(s => ({ ...s.prompt, prompt: s.prompt.text, index: s.index, id: s.id })) };
+    const batch = copy.film.videoBatch;
+    const rendering = scenes.some(s => s.prompt.status === "rendering");
+    return { adId: ad.id, batch, stage: copy.pipelineStage, error: copy.film.error || null, status: ad.status === "failed" ? "failed" : rendering || ["running", "stopping"].includes(batch?.state) ? "processing" : scenes.every(s => s.prompt.status === "done") ? "awaiting_assembly" : "storyboard_review", scenes: scenes.map(s => ({ ...s.prompt, prompt: s.prompt.text, index: s.index, id: s.id })) };
   }
   if (ad.status === "completed") throw new Error("This film is saved. Start a new storyboard to make another version.");
+  if (input.action === "storyboard-stop") {
+    const batch = copy.film.videoBatch;
+    if (!batch || !["running", "stopping"].includes(batch.state)) return { stopped: true };
+    const active = scenes.some(s => s.prompt.status === "rendering") || copy.film.selectedScene != null;
+    const { error } = await sb.from("generated_ads").update({ ad_copy: { ...copy, film: { ...copy.film, videoBatch: { ...batch, state: active ? "stopping" : "stopped" } }, pipelineStage: active ? "Stopping after the current scene" : "Scene batch stopped" } }).eq("id", ad.id).eq("user_id", userId);
+    if (error) throw new Error("Could not stop the saved scene batch.");
+    return { stopped: !active };
+  }
+  if (input.action === "storyboard-batch") {
+    if (scenes.some(s => s.prompt.status === "rendering") || copy.film.selectedScene != null || ["running", "stopping"].includes(copy.film.videoBatch?.state)) throw new Error("A scene batch is already running. Refresh its saved progress.");
+    const { error } = await sb.from("generated_ads").update({ status: "processing", ad_copy: { ...copy, error: null, pipelineStage: "Scene videos queued in background", film: { ...copy.film, backgroundEnabled: true, error: null, videoBatch: { state: "running", nextIndex: 0, regenerate: input.regenerate === true }, state: "queued" } } }).eq("id", ad.id).eq("user_id", userId);
+    if (error) throw new Error("Could not save the scene video queue.");
+    return { queued: true, batch: { state: "running" } };
+  }
+  if (!fromWorker && ["running", "stopping"].includes(copy.film.videoBatch?.state)) throw new Error("Stop the scene batch before editing its references.");
   const scene = scenes.find(s => s.index === input.index);
   if (!scene) throw new Error("Choose a storyboard scene.");
   const state = scene.prompt;
@@ -73,17 +96,13 @@ export async function handleStoryboard(sb: SupabaseClient, userId: string, body:
   const previous = scenes.find(s => s.index === scene.index - 1);
   storyboardStartFrame({ ...state, index: scene.index }, previous ? { ...previous.prompt, index: previous.index } : undefined);
   if (state.failureCode === "SOGNI_OUTPUT_WITHHELD") throw new Error(state.error || "The provider withheld this scene. Change the scene before starting a new request.");
-  const { data: claimed, error: claimError } = await sb.from("generated_ads").update({ status: "processing", ad_copy: { ...copy, error: null, film: { ...copy.film, selectedScene: scene.index, state: "queued", error: null } } }).eq("id", ad.id).eq("user_id", userId).is("ad_copy->film->>selectedScene", null).select("id").maybeSingle();
-  if (claimError || !claimed) throw new Error("Another scene request is in progress. Refresh its status first.");
   const updated = { ...state, status: "pending", workflowId: null, error: null, endFrameUrl: null, versions: [...(state.versions || []), ...(state.status === "done" && state.videoUrl ? [state.videoUrl] : [])], attempt: Number(state.attempt || 0) + (state.status === "done" ? 1 : 0) };
-  const { error: saveError } = await sb.from("video_scenes").update({ prompt: updated }).eq("id", scene.id).eq("user_id", userId);
-  if (saveError) {
-    await sb.from("generated_ads").update({ad_copy:copy}).eq("id",ad.id).eq("user_id",userId);
-    throw new Error("Could not queue the scene.");
-  }
-  try { return await advanceFilm(sb, userId, ad.id); }
+  const queuedCopy = { ...copy, error: null, film: { ...copy.film, backgroundEnabled: true, ...(fromWorker && copy.film.videoBatch ? { videoBatch: { ...copy.film.videoBatch, nextIndex: scene.index + 1 } } : {}), selectedScene: scene.index, state: "queued", error: null } };
+  const { data: claimed, error: claimError } = await sb.rpc("queue_storyboard_scene", { _ad_id: ad.id, _user_id: userId, _scene_id: scene.id, _copy: queuedCopy, _prompt: updated });
+  if (claimError || !claimed) throw new Error("Could not queue the scene. Another request may be in progress; refresh its saved status.");
+  try { return await advanceFilm(sb, userId, ad.id, true); }
   catch (e) {
-    await sb.from("generated_ads").update({ ad_copy: { ...copy, film: { ...copy.film, selectedScene: null } } }).eq("id", ad.id).eq("user_id", userId);
+    // Keep the atomic queued scene and its attempt: an accepted job may not yet have been recorded.
     throw e;
   }
 }

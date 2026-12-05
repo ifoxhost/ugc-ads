@@ -4,6 +4,7 @@ import { cancelPrismClip, checkPrismClip, renewSogniResultUrl, submitPrismClip, 
 import { storyboardStartFrame } from "./storyboard-rules.ts";
 import { SOGNI_OUTPUT_WITHHELD } from "./sogni-result-rules.ts";
 import { referenceVideoDurationValid, type H3SceneSettings } from "./h3-scene-rules.ts";
+import { withFilmWorkerLease } from "./film-worker-lease.ts";
 
 interface FilmSceneState extends H3SceneSettings {
   text?: string;
@@ -100,11 +101,13 @@ export async function initializeFilm(sb: SupabaseClient, userId: string, adId: s
   if (error) throw new Error("Could not save the film scene plan.");
 }
 
-export async function advanceFilm(sb: SupabaseClient, userId: string, adId: string) {
+export async function advanceFilm(sb: SupabaseClient, userId: string, adId: string, leaseHeld = false): Promise<any> {
+  if (!leaseHeld) return withFilmWorkerLease(sb, userId, adId, () => advanceFilm(sb, userId, adId, true));
   const { ad, scenes } = await loadFilm(sb, userId, adId);
   const copy = (ad.ad_copy || {}) as Record<string, any>;
   const film = (copy.film || {}) as Record<string, any>;
   const total = scenes.length;
+  if (ad.status === "completed") return { adId, status: "completed", videoUrl: ad.generated_video_url, scenes: publicScenes(scenes) };
 
   const active = scenes.find(scene => sceneState(scene).status === "rendering" && sceneState(scene).workflowId);
   if (active) {
@@ -144,7 +147,7 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
     const refreshed = scenes.map(scene => scene.id === active.id ? { ...scene, prompt: doneState } : scene);
     const stage = `Prism scene ${active.index + 1} of ${total} is ready`;
     await saveAd(sb, adId, { ...copy, pipelineStage: stage }, { video_progress: Math.round(refreshed.filter(scene => sceneState(scene).status === "done").length / total * 90) });
-    return advanceFilm(sb, userId, adId);
+    return advanceFilm(sb, userId, adId, true);
   }
 
   const next = scenes.find(scene => sceneState(scene).status === "pending" && (!film.storyboard || scene.index === film.selectedScene));
@@ -221,12 +224,14 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
   return { adId, status: "awaiting_assembly", stage, scenes: publicScenes(scenes) };
 }
 
-export async function resumeFilm(sb: SupabaseClient, userId: string, adId: string) {
+export async function resumeFilm(sb: SupabaseClient, userId: string, adId: string, leaseHeld = false): Promise<any> {
   const { ad, scenes } = await loadFilm(sb, userId, adId);
   const copy = (ad.ad_copy || {}) as Record<string, any>;
   if (!copy.film) throw new Error("This is not a Prism long-film project.");
   if (ad.status === "completed") return { adId, status: "completed", videoUrl: ad.generated_video_url, scenes: publicScenes(scenes) };
   const failed = scenes.find(scene => sceneState(scene).status === "failed");
+  if (failed && sceneState(failed).failureCode === SOGNI_OUTPUT_WITHHELD) return { adId, status: "failed", error: sceneState(failed).error, scenes: publicScenes(scenes) };
+  if (!leaseHeld) return withFilmWorkerLease(sb, userId, adId, () => resumeFilm(sb, userId, adId, true));
   if (failed) {
     const state = sceneState(failed);
     if (state.failureCode === SOGNI_OUTPUT_WITHHELD) return { adId, status: "failed", error: state.error, scenes: publicScenes(scenes) };
@@ -244,8 +249,8 @@ export async function resumeFilm(sb: SupabaseClient, userId: string, adId: strin
     }
     await sb.from("video_scenes").update({ prompt: { ...state, status: recoverExisting ? "rendering" : "pending", workflowId: recoverExisting ? state.workflowId : null, downloadExhausted: false, error: null }, error_message: null }).eq("id", failed.id);
   }
-  await saveAd(sb, adId, { ...copy, film: { ...copy.film, state: "queued", renderId: null, error: null }, pipelineStage: "Resuming long film", error: null }, { status: "processing" });
-  return advanceFilm(sb, userId, adId);
+  await saveAd(sb, adId, { ...copy, film: { ...copy.film, ...(copy.film.storyboard && failed ? { selectedScene: failed.index } : {}), ...(copy.film.videoBatch ? { videoBatch: { ...copy.film.videoBatch, state: "running" } } : {}), backgroundEnabled: true, state: "queued", renderId: null, error: null }, pipelineStage: "Resuming long film", error: null }, { status: "processing" });
+  return advanceFilm(sb, userId, adId, true);
 }
 
 export function filmStartValidation(draft: { filmScenes: { prompt: string; duration: number }[]; filmDuration: number }) {

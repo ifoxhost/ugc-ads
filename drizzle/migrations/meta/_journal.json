@@ -22,6 +22,20 @@
       "when": 1795726328208,
       "tag": "0002_private_character_reference_access",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796460037370,
+      "tag": "0003_film_render_worker_lease",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796460518316,
+      "tag": "0004_atomic_storyboard_scene_queue",
+      "breakpoints": true
     }
   ]
 }

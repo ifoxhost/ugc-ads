@@ -1,10 +1,7 @@
 import type { FilmSceneStatus } from "./studio-types";
 import { storyboardStartFrame } from "../../../supabase/functions/_shared/storyboard-rules";
-
-export function sceneNeedsVideo(scene: FilmSceneStatus, scenes: FilmSceneStatus[]) {
-  const previous = scenes.find(item => item.index === scene.index - 1);
-  return scene.status !== "done" || !scene.videoUrl || (scene.index > 0 && scene.referenceMode !== "custom" && scene.sourceVideoUrl !== previous?.videoUrl);
-}
+import { sceneNeedsVideo } from "../../../supabase/functions/_shared/background-film-rules";
+export { sceneNeedsVideo } from "../../../supabase/functions/_shared/background-film-rules";
 
 export function allSceneVideosReady(scenes: FilmSceneStatus[], count: number) {
   return count > 0 && scenes.length === count && scenes.every(scene => !sceneNeedsVideo(scene, scenes));

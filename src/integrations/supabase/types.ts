@@ -176,6 +176,8 @@ export type Database = {
           created_at: string
           deleted_at: string | null
           email: string
+          film_worker_token: string | null
+          film_worker_until: string | null
           generated_image_url: string | null
           generated_video_url: string | null
           id: string
@@ -199,6 +201,8 @@ export type Database = {
           created_at?: string
           deleted_at?: string | null
           email: string
+          film_worker_token?: string | null
+          film_worker_until?: string | null
           generated_image_url?: string | null
           generated_video_url?: string | null
           id?: string
@@ -221,6 +225,8 @@ export type Database = {
           created_at?: string
           deleted_at?: string | null
           email?: string
+          film_worker_token?: string | null
+          film_worker_until?: string | null
           generated_image_url?: string | null
           generated_video_url?: string | null
           id?: string
@@ -783,6 +789,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      claim_film_worker: {
+        Args: { _ad_id: string; _token: string; _user_id: string }
+        Returns: boolean
+      }
       cleanup_old_rate_limits: {
         Args: Record<PropertyKey, never>
         Returns: undefined
@@ -800,6 +810,16 @@ export type Database = {
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
+          _user_id: string
+        }
+        Returns: boolean
+      }
+      queue_storyboard_scene: {
+        Args: {
+          _ad_id: string
+          _copy: Json
+          _prompt: Json
+          _scene_id: string
           _user_id: string
         }
         Returns: boolean

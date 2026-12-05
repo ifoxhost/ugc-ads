@@ -1,6 +1,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2";
 import { pollKieTask } from "../_shared/pipeline.ts";
+import { authenticateCronRequest } from "../_shared/cron-auth.ts";
+import { processBackgroundFilms } from "../_shared/film-background.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -20,8 +22,11 @@ interface KieTask {
 
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+  const denied = authenticateCronRequest(req);
+  if (denied) return denied;
   try {
-    const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const sb = createClient(Deno.env.get("SUPABASE_URL") || "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "");
+    const filmsProcessed = await processBackgroundFilms(sb);
 
     const { data: pending } = await sb.from("generated_ads")
       .select("id, user_id, video_task_id, created_at, ad_copy")
@@ -30,7 +35,7 @@ serve(async (req) => {
       .order("video_last_checked_at", { ascending: true, nullsFirst: true })
       .limit(40);
     if (!pending || pending.length === 0) {
-      return new Response(JSON.stringify({ success: true, processed: 0 }),
+      return new Response(JSON.stringify({ success: true, processed: 0, filmsProcessed }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
@@ -136,7 +141,8 @@ serve(async (req) => {
 
       // --- Legacy single-task path (kept for in-flight pre-migration rows) ---
       try {
-        const { status, videoUrl } = await pollKieTask(ad.video_task_id!);
+        if (!ad.video_task_id) continue;
+        const { status, videoUrl } = await pollKieTask(ad.video_task_id);
         if (videoUrl && (status === "completed" || status === "success")) {
           await sb.from("generated_ads").update({
             status: "completed", video_status: "completed",
@@ -163,7 +169,7 @@ serve(async (req) => {
       }
     }
 
-    return new Response(JSON.stringify({ success: true, done, failed, still, stitched, processed: pending.length }),
+    return new Response(JSON.stringify({ success: true, done, failed, still, stitched, processed: pending.length, filmsProcessed }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } });
   } catch (e) {
     console.error("[poll-lyric-video-status] error:", e);

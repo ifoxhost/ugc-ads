@@ -13,11 +13,11 @@ function fakeReads(ad, prompt, allowWrites = false) {
       select() { return chain; }, eq() { return chain; },
       maybeSingle: async () => ({ data: ad }),
       order: async () => ({ data: [{ id: "scene-1", index: 0, prompt }] }),
-      update() { calls.push("update"); if (!allowWrites) throw new Error("Unexpected write"); return chain; },
+      update(values) { if (Object.hasOwn(values, "film_worker_token")) return chain; calls.push("update"); if (!allowWrites) throw new Error("Unexpected write"); return chain; },
       then(resolve) { resolve({ error: null }); },
     };
     return chain;
-  }, rpc() { calls.push("charge"); throw new Error("Unexpected charge"); } };
+  }, rpc(name) { if (name === "claim_film_worker") return Promise.resolve({ data: true }); calls.push("charge"); throw new Error("Unexpected charge"); } };
 }
 describe("Sogni completed output verification", () => {
   test("only provider-owned result coordinates can be renewed", () => {

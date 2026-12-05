@@ -20,7 +20,9 @@ import { sogniConfigured, loadH3Loras } from "../_shared/sogni-prism.ts";
 import { advanceFilm, filmStartValidation, initializeFilm, resumeFilm } from "../_shared/film-runner.ts";
 import { prepareBrowserFilm, beginBrowserFilmUpload, completeBrowserFilm } from "../_shared/browser-film.ts";
 import { handleStoryboard } from "../_shared/storyboard.ts";
+import { processBackgroundFilm } from "../_shared/film-background.ts";
 import type {} from "../_shared/ai-gateway/models.d.ts";
+declare const EdgeRuntime: { waitUntil: (task: Promise<unknown>) => void };
 const Script = z.object({ angle: z.string(), hook: z.string(), body: z.string(), cta: z.string(), caption: z.string() });
 const Cinema=z.object({title:z.string().trim().max(200),synopsis:z.string().trim().max(2000),genre:z.string().max(100),screenplay:z.string().max(20000),location:z.string().max(200),camera:z.string().max(200),lighting:z.string().max(200),subject:z.string().max(2000)});
 const Draft = z.object({creationMode:z.enum(["ad","film","video"]).default("ad"),cinema:Cinema.optional(),seedreamConsent:z.boolean().default(false), productName:z.string().trim().max(200), productUrl:z.string().max(1000).default(""), audience:z.string().max(1000), benefit:z.string().max(2000), offer:z.string().max(500), cta:z.string().max(300), productImages:z.array(z.string().url().refine(v=>v.startsWith("https://"))).max(6), scripts:z.array(Script).max(3), hooks:z.array(z.string()).max(5), selectedScript:z.number().int().min(0).max(2), demographics:z.object({gender:z.string(),bodyBuild:z.string(),ageRange:z.string(),ethnicity:z.array(z.string()).max(8)}), setting:z.string().max(200), tone:z.string().max(100), framework:z.string().max(100), aspectRatio:z.enum(["9:16","1:1","16:9","4:5"]), mediaType:z.enum(["image","video","motion","film"]), imageStyle:z.string().max(100), imageEngine:z.enum(["gemini","flux","seedream"]).default("gemini"), customDirection:z.string().max(2000), motionDuration:z.union([z.literal(15),z.literal(30)]).default(30), motionVoiceover:z.boolean().default(true), filmDuration:z.union([z.literal(60),z.literal(180),z.literal(300),z.literal(600)]).default(60), filmScenes:z.array(z.object({prompt:z.string().min(1).max(7000),duration:z.number().int().min(5).max(15),videoMode:z.enum(["first-frame","references"]).optional(),loras:z.array(z.object({id:z.string().min(1).max(100),strength:z.number().finite()})).max(8).optional()})).max(40).default([]), activeFilmId:z.string().uuid().nullable().optional(), characterId:z.string().uuid().nullable().optional() });
@@ -46,7 +48,11 @@ Deno.serve(async req=>{
    if(!mode.success) return json({error:"Choose a valid H3 scene mode."},400);
    return json({loras:await loadH3Loras(mode.data)});
   }
-  if (["storyboard-status","storyboard-save","storyboard-render","storyboard-frame"].includes(body?.action)) return json(await handleStoryboard(sb,user.id,body));
+  if (["storyboard-status","storyboard-save","storyboard-render","storyboard-frame","storyboard-batch","storyboard-stop"].includes(body?.action)) {
+   const result=await handleStoryboard(sb,user.id,body);
+   if(body.action==="storyboard-batch") EdgeRuntime.waitUntil(processBackgroundFilm(sb,user.id,body.adId).catch(()=>console.error("Background scene queue will be reconciled by the scheduled worker.")));
+   return json(result);
+  }
   if (["film-assembly-info", "film-assembly-upload", "film-assembly-complete"].includes(body?.action)) {
    const input=z.object({action:z.enum(["film-assembly-info","film-assembly-upload","film-assembly-complete"]),adId:z.string().uuid(),path:z.string().max(300).optional()}).safeParse(body);
    if(!input.success)return json({error:"Choose a saved film project."},400);
@@ -110,7 +116,7 @@ Deno.serve(async req=>{
    const copy=(row.ad_copy||{}) as Record<string,any>;
    if(copy.film?.model===PRISM_MODEL_ID){
     if(row.status!=="processing") return json({adId:row.id,status:row.status,videoUrl:row.generated_video_url,error:copy.error||null});
-    try { return json(await advanceFilm(sb,user.id,row.id)); } catch(error){ const message=error instanceof Error?error.message:"Film progress could not be updated."; await sb.from("generated_ads").update({status:"failed",ad_copy:{...copy,error:message,pipelineStage:"failed",film:{...copy.film,state:"failed",error:message}}}).eq("id",row.id); return json({adId:row.id,status:"failed",error:message}); }
+    try { return json(await advanceFilm(sb,user.id,row.id)); } catch(error){ if((error as {statusCode?:number}).statusCode===409)return json({adId:row.id,status:"processing",stage:"Updating saved film progress"}); const message=error instanceof Error?error.message:"Film progress could not be updated."; return json({adId:row.id,status:"processing",error:message,stage:"Saved film progress will be checked again"}); }
    }
    const isMotion=Boolean(copy.motion?.renderId);
    if(row.status!=="processing"||(!isMotion&&!copy.fal?.statusUrl)) return json({adId:row.id,status:row.status,videoUrl:row.generated_video_url});
@@ -263,5 +269,5 @@ Deno.serve(async req=>{
   const {error:saveError}=await sb.from("generated_ads").update({generated_image_url:url.publicUrl,status:"completed",completed_at:new Date().toISOString(),ad_copy:{draft:action==="reference-image"?{...draft,mediaType:"image"}:draft,referenceImage:action==="reference-image",productName:draft.productName,framework:draft.framework,headline:script.hook,cta:script.cta,caption:script.caption,imageEngine:engine,imageModel:engine==="flux"?"fal-ai/flux-pro/kontext/max/multi":"google/gemini-3.1-flash-image",pipelineStage:"done"}}).eq("id",adId); if(saveError) throw new Error("Could not save the completed ad.");
   await sb.from("notifications").insert({user_id:user.id,type:"ad_completed",title:"Your UGC image ad is ready",body:draft.productName,url:`/library?ad=${adId}`});
   return json({adId,generatedImageUrl:url.publicUrl});
- }catch(e){const message=e instanceof Error?e.message:"Generation could not complete."; console.error("ugc-studio failure",{adId,errorType:e instanceof Error?e.name:"unknown",...(e instanceof StructuredOutputError?{code:e.code}:{})}); if(adId){const {data:latest}=await sb.from("generated_ads").select("ad_copy").eq("id",adId).maybeSingle(); await sb.from("generated_ads").update({status:"failed",ad_copy:{...((latest?.ad_copy||{}) as Record<string,unknown>),error:message,pipelineStage:"failed"}}).eq("id",adId);} const status=typeof e==="object"&&e&&"statusCode"in e?Number(e.statusCode):500; return json({error:message,adId,...(e instanceof StructuredOutputError?{code:e.code}:{})},[400,401,402,403,404,422,429,502].includes(status)?status:500);}
+ }catch(e){const message=e instanceof Error?e.message:"Generation could not complete."; console.error("ugc-studio failure",{adId,errorType:e instanceof Error?e.name:"unknown",...(e instanceof StructuredOutputError?{code:e.code}:{})}); if(adId){const {data:latest}=await sb.from("generated_ads").select("ad_copy").eq("id",adId).maybeSingle(); await sb.from("generated_ads").update({status:"failed",ad_copy:{...((latest?.ad_copy||{}) as Record<string,unknown>),error:message,pipelineStage:"failed"}}).eq("id",adId);} const status=typeof e==="object"&&e&&"statusCode"in e?Number(e.statusCode):500; return json({error:message,adId,...(e instanceof StructuredOutputError?{code:e.code}:{})},[400,401,402,403,404,409,422,429,502].includes(status)?status:500);}
 });

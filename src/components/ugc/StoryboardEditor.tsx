@@ -17,7 +17,7 @@ import { captureLastFrame } from "./storyboard-frame";
 import SubscriptionPlansDialog from "@/components/SubscriptionPlansDialog";
 import H3SceneSettings from "./H3SceneSettings";
 import SceneImageDownload from "./SceneImageDownload";
-import { allSceneVideosReady, renderSceneVideoBatch } from "./scene-video-batch";
+import { allSceneVideosReady } from "./scene-video-batch";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
 import type { H3SceneSettings as SceneSettings } from "../../../supabase/functions/_shared/h3-scene-rules";
 
@@ -34,7 +34,6 @@ export default function StoryboardEditor({ draft, onChange, onRefresh, planning 
   const [focused, setFocused] = useState(0);
   const [batch, setBatch] = useState(false);
   const [confirmVideos, setConfirmVideos] = useState(false);
-  const stopBatch = useRef(false);
   const live = useRef(true);
   const locked = useRef(false);
   const capturing = useRef(new Set<string>());
@@ -48,18 +47,14 @@ export default function StoryboardEditor({ draft, onChange, onRefresh, planning 
   const scriptImage = saved?.startImageUrl || selected?.startImageUrl;
   const preview = auto ? previous?.endFrameUrl : scriptImage;
   const rendering = scenes.some(s => s.status === "rendering");
-  const disabled = planning || busy !== null || rendering || creating || status === "completed";
+  const disabled = planning || busy !== null || rendering || batch || creating || status === "completed";
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => { setFocused(current => Math.max(0, Math.min(current, draft.filmScenes.length - 1))); setScenes([]); setStatus(""); if (id) void load(); }, [id, draft.filmScenes.length]);
   useEffect(() => {
-    if (!id || !rendering || batch) return;
+    if (!id || !rendering && !batch) return;
     const timer = window.setInterval(() => void load(), 15000);
     return () => window.clearInterval(timer);
   }, [id, rendering, batch]);
-  useEffect(() => {
-    const scene = scenes.find(s => s.status === "done" && s.videoUrl && !s.endFrameUrl && !capturing.current.has(s.videoUrl));
-    if (scene && !batch) void saveLastFrame(scene);
-  }, [scenes, batch]);
   useEffect(() => {
     if (!draft.refreshSceneImages || locked.current || creating) return;
     if (!hasActiveSubscription) { onChange({ refreshSceneImages: false }); setShowPlans(true); return; }
@@ -82,13 +77,9 @@ export default function StoryboardEditor({ draft, onChange, onRefresh, planning 
       const data = await invoke("storyboard-status");
       if (!live.current) return;
       setScenes(data.scenes || []); setStatus(data.status); setStage(data.stage || "");
+      setBatch(data.status !== "failed" && ["running", "stopping"].includes(data.batch?.state));
       if (data.error) setError(data.error);
     } catch (e) { if (live.current) setError(e instanceof Error ? e.message : "Could not load the storyboard."); }
-  }
-  async function readScenes(): Promise<FilmSceneStatus[]> {
-    const data = await invoke("storyboard-status");
-    if (live.current) { setScenes(data.scenes || []); setStatus(data.status); setStage(data.stage || ""); }
-    return data.scenes || [];
   }
   async function uploadFrame(blob: Blob, suffix = "png") {
     if (!user) throw new Error("Sign in to save a scene reference.");
@@ -176,35 +167,13 @@ export default function StoryboardEditor({ draft, onChange, onRefresh, planning 
     setStage("Scene images ready");
   }
   async function allVideos(regenerate: boolean) {
-    stopBatch.current = false; setBatch(true);
-    try {
-      const complete = await renderSceneVideoBatch({
-        count: latest.current.filmScenes.length, regenerate,
-        stopped: () => stopBatch.current || !live.current,
-        read: readScenes,
-        render: async index => {
-          setFocused(index); setBusy(index);
-          await saveScene({}, index);
-          const data = await invoke("storyboard-render", { index });
-          setScenes(data.scenes || []); setStatus(data.status); setStage(data.stage || `Rendering scene ${index + 1}`);
-        },
-        finish: async index => {
-          for (let attempt = 0; attempt < 180; attempt++) {
-            if (!live.current) return;
-            const rows = await readScenes();
-            const scene = rows.find(item => item.index === index);
-            if (scene?.status === "failed") throw new Error(scene.error || `Scene ${index + 1} failed.`);
-            if (scene?.status === "done" && scene.videoUrl) {
-              if (!scene.endFrameUrl) await saveLastFrame(scene, true);
-              return;
-            }
-            await new Promise(resolve => setTimeout(resolve, 10000));
-          }
-          throw new Error(`Scene ${index + 1} is still processing. Its accepted job is preserved; refresh before continuing.`);
-        },
-      });
-      setStage(complete ? "All scene videos ready · Join clips in browser" : "Stopped after the current scene. Saved clips are preserved.");
-    } finally { if (live.current) setBatch(false); }
+    for (let index = 0; index < latest.current.filmScenes.length; index++) await saveScene({}, index);
+    await invoke("storyboard-batch", { regenerate });
+    if (live.current) { setBatch(true); setStage("Scene videos queued in background"); }
+  }
+  async function stopVideos() {
+    try { await invoke("storyboard-stop"); await load(); }
+    catch (e) { if (live.current) setError(e instanceof Error ? e.message : "Could not stop the batch."); }
   }
   async function refreshImage() {
     const imageId = saved?.pendingImageAdId || selected?.imageAdId;
@@ -236,7 +205,7 @@ export default function StoryboardEditor({ draft, onChange, onRefresh, planning 
     <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-2"><Film className="h-5 w-5 text-primary"/><h3 className="text-lg">Storyboard</h3><Badge variant="outline">{scenes.filter(s => s.status === "done").length}/{draft.filmScenes.length} clips</Badge></div>{id && <Button variant="ghost" size="icon" title="Refresh storyboard" aria-label="Refresh storyboard" onClick={() => void act(refreshImage)} disabled={disabled}><RefreshCw className="h-4 w-4"/></Button>}</div>
     <>
       <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={disabled || draft.imageEngine === "seedream" && !draft.seedreamConsent} onClick={() => void act(() => allImages())}><ImageIcon className="mr-2 h-4 w-4"/>Generate missing scene images</Button><Button variant="outline" disabled={disabled || draft.imageEngine === "seedream" && !draft.seedreamConsent} onClick={() => void act(() => allImages(true))}><RefreshCw className="mr-2 h-4 w-4"/>Regenerate all scene images</Button></div>
-      <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={disabled} onClick={() => void act(() => allVideos(false))}><Film className="mr-2 h-4 w-4"/>Render remaining scene videos</Button><Button variant="outline" disabled={disabled} onClick={() => setConfirmVideos(true)}><RefreshCw className="mr-2 h-4 w-4"/>Regenerate all scene videos</Button>{batch && <Button variant="outline" onClick={() => { stopBatch.current = true; setStage("Stopping after the current scene…"); }}><Square className="mr-2 h-4 w-4"/>Stop after current scene</Button>}</div>
+      <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={disabled} onClick={() => void act(() => allVideos(false))}><Film className="mr-2 h-4 w-4"/>Render remaining scene videos</Button><Button variant="outline" disabled={disabled} onClick={() => setConfirmVideos(true)}><RefreshCw className="mr-2 h-4 w-4"/>Regenerate all scene videos</Button>{batch && <Button variant="outline" onClick={() => void stopVideos()}><Square className="mr-2 h-4 w-4"/>Stop after current scene</Button>}</div>
       <div className="flex gap-3 overflow-x-auto pb-2" aria-label="Storyboard scenes">{draft.filmScenes.map((scene, index) => { const item = scenes.find(s => s.index === index); const prev = scenes.find(s => s.index === index - 1); const thumbnail = item?.startImageUrl || scene.startImageUrl || (index > 0 ? prev?.endFrameUrl : null); return <Button key={index} variant={focused === index ? "secondary" : "outline"} aria-label={`Select scene ${index + 1}`} aria-pressed={focused === index} disabled={busy !== null || creating || planning} onClick={() => setFocused(index)} className="h-auto w-28 shrink-0 flex-col gap-2 p-2"><span className="flex aspect-video w-full items-center justify-center overflow-hidden rounded-sm bg-muted">{thumbnail ? <img src={thumbnail} alt={`Scene ${index + 1} opening frame`} className="h-full w-full object-cover"/> : <ImageIcon className="h-5 w-5 text-muted-foreground"/>}</span><span className="text-xs">Scene {index + 1} · {scene.duration}s</span><span className="text-xs text-muted-foreground">{item?.status === "done" ? "Rendered" : item?.status === "rendering" ? "Rendering" : "Draft"}</span></Button>; })}</div>
       {scriptImage && auto && <div className="space-y-2"><Label>Scene {focused + 1} · Script image</Label><img src={scriptImage} alt={`Scene ${focused + 1} script image`} className="aspect-video max-h-80 w-full rounded-md bg-secondary object-contain"/></div>}
       <div className="grid gap-5 xl:grid-cols-2"><div className="min-w-0 space-y-3"><div className="flex items-center justify-between"><Label>Scene {focused + 1} · Opening frame</Label>{auto && <Badge variant="outline"><Link2 className="mr-1 h-3 w-3"/>Previous scene</Badge>}</div><div className="flex aspect-video w-full items-center justify-center overflow-hidden rounded-md border border-border bg-secondary">{preview ? <img src={preview} alt={`Scene ${focused + 1} start frame preview`} className="h-full w-full object-contain"/> : <ImageIcon className="h-10 w-10 text-muted-foreground"/>}</div>{focused > 0 && <Select disabled={disabled} value={auto ? "previous" : "custom"} onValueChange={value => void act(() => saveScene({ referenceMode: value }))}><SelectTrigger aria-label="Opening frame source"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="previous">Previous scene’s last frame</SelectItem><SelectItem value="custom">Custom scene image</SelectItem></SelectContent></Select>}
@@ -248,6 +217,6 @@ export default function StoryboardEditor({ draft, onChange, onRefresh, planning 
     </>
     {stage && <p role="status" className="text-sm text-muted-foreground">{stage}</p>}{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <SubscriptionPlansDialog open={showPlans} onOpenChange={setShowPlans}/>
-    <AlertDialog open={confirmVideos} onOpenChange={setConfirmVideos}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Regenerate all scene videos?</AlertDialogTitle><AlertDialogDescription>Regenerate {draft.filmScenes.length} clips from their saved scene references in order, preserving previous clip versions. Plan cost: {draft.filmScenes.length} credits, one per accepted clip; admin bypass applies. Sogni usage is charged separately. Keep this tab open. Required provider reviews remain enforced.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => void act(() => allVideos(true))}>Regenerate all videos</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    <AlertDialog open={confirmVideos} onOpenChange={setConfirmVideos}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Regenerate all scene videos?</AlertDialogTitle><AlertDialogDescription>Regenerate {draft.filmScenes.length} clips from their saved scene references in order, preserving previous clip versions. Plan cost: {draft.filmScenes.length} credits, one per accepted clip; admin bypass applies. Sogni usage and Cloudinary continuation-frame processing are charged separately. Rendering continues after you close this page. Final browser joining needs an open page. Required provider reviews remain enforced.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => void act(() => allVideos(true))}>Regenerate all videos</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </div>;
 }
