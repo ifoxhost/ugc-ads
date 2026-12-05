@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { filmCreditCost, PRISM_CLIP_SECONDS, PRISM_MODEL_ID, validateFilmPlan } from "./long-film.ts";
-import { cancelPrismClip, checkPrismClip, renewSogniResultUrl, submitPrismClip } from "./sogni-prism.ts";
+import { cancelPrismClip, checkPrismClip, renewSogniResultUrl, submitPrismClip, submitStoryboardClip } from "./sogni-prism.ts";
+import { storyboardStartFrame } from "./storyboard-rules.ts";
 import { SOGNI_OUTPUT_WITHHELD } from "./sogni-result-rules.ts";
 
 interface FilmSceneState {
@@ -14,6 +15,13 @@ interface FilmSceneState {
   attempt?: number;
   failureCode?: string | null;
   downloadExhausted?: boolean;
+  startImageUrl?: string | null;
+  endFrameUrl?: string | null;
+  sourceVideoUrl?: string | null;
+  referenceMode?: "previous" | "custom";
+  imageAdId?: string | null;
+  versions?: string[];
+  pendingImageAdId?: string | null;
 }
 
 function sceneState(scene: { prompt: unknown }): FilmSceneState {
@@ -31,6 +39,8 @@ function publicScenes(rows: { id: string; index: number; prompt: unknown }[]) {
       status: state.status,
       videoUrl: state.videoUrl || null,
       error: state.error || null,
+      startImageUrl: state.startImageUrl || null, endFrameUrl: state.endFrameUrl || null,
+      referenceMode: state.referenceMode, sourceVideoUrl: state.sourceVideoUrl || null, imageAdId: state.imageAdId || null, pendingImageAdId: state.pendingImageAdId || null,
     };
   });
 }
@@ -74,7 +84,7 @@ export async function downloadVideo(url: string, label: string, attempts = 3, de
   throw new Error(`${label} could not be downloaded (${lastError}).`);
 }
 
-export async function initializeFilm(sb: SupabaseClient, userId: string, adId: string, draft: { filmScenes: { prompt: string; duration: number }[] }) {
+export async function initializeFilm(sb: SupabaseClient, userId: string, adId: string, draft: { filmScenes: { prompt: string; duration: number; referenceMode?: "previous" | "custom" }[] }) {
   const rows = draft.filmScenes.map((scene, index) => ({
     ad_id: adId,
     user_id: userId,
@@ -82,7 +92,7 @@ export async function initializeFilm(sb: SupabaseClient, userId: string, adId: s
     start_sec: index * PRISM_CLIP_SECONDS,
     end_sec: (index + 1) * PRISM_CLIP_SECONDS,
     image_status: "pending",
-    prompt: { text: scene.prompt.trim(), duration: scene.duration, status: "pending", workflowId: null, videoUrl: null, error: null },
+    prompt: { text: scene.prompt.trim(), duration: scene.duration, status: "pending", workflowId: null, videoUrl: null, error: null, referenceMode: scene.referenceMode || (index > 0 ? "previous" : "custom") },
   }));
   const { error } = await sb.from("video_scenes").insert(rows);
   if (error) throw new Error("Could not save the film scene plan.");
@@ -106,7 +116,7 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
     if (result.state === "failed") {
       const failedState = { ...state, status: "failed", error: result.error, failureCode: result.code || null, attempt: Math.max(0, Math.floor(Number(state.attempt || 0))) + 1 };
       await sb.from("video_scenes").update({ prompt: failedState, error_message: result.error }).eq("id", active.id);
-      await saveAd(sb, adId, { ...copy, film: { ...film, state: "failed", error: result.error }, pipelineStage: "failed", error: result.error }, { status: "failed" });
+      await saveAd(sb, adId, { ...copy, film: { ...film, ...(film.storyboard ? { selectedScene: null } : {}), state: "failed", error: result.error }, pipelineStage: "failed", error: result.error }, { status: "failed" });
       const refreshed = scenes.map(scene => scene.id === active.id ? { ...scene, prompt: failedState } : scene);
       return { adId, status: "failed", error: result.error, scenes: publicScenes(refreshed) };
     }
@@ -118,11 +128,11 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
       const renewalUnavailable = message.includes("download address could not be renewed");
       const expiredState = { ...state, status: renewalUnavailable ? "rendering" : "failed", downloadExhausted: !renewalUnavailable, error: message, attempt: Math.max(0, Math.floor(Number(state.attempt || 0))) + (renewalUnavailable ? 0 : 1) };
       await sb.from("video_scenes").update({ prompt: expiredState, error_message: message }).eq("id", active.id);
-      await saveAd(sb, adId, { ...copy, film: { ...film, state: "failed", error: message }, pipelineStage: "failed", error: message }, { status: "failed" });
+      await saveAd(sb, adId, { ...copy, film: { ...film, ...(film.storyboard ? { selectedScene: null } : {}), state: "failed", error: message }, pipelineStage: "failed", error: message }, { status: "failed" });
       const refreshed = scenes.map(scene => scene.id === active.id ? { ...scene, prompt: expiredState } : scene);
       return { adId, status: "failed", error: renewalUnavailable ? message : `${message} Sogni's renewed address is still unavailable. Resume to re-render only this scene; a new render may use credits.`, scenes: publicScenes(refreshed) };
     }
-    const path = `${userId}/film-${adId}-scene-${active.index + 1}.mp4`;
+    const path = `${userId}/film-${adId}-scene-${active.index + 1}${film.storyboard ? `-attempt-${Number(state.attempt || 0)}` : ""}.mp4`;
     const { error: uploadError } = await sb.storage.from("ugc-generated").upload(path, bytes, { contentType: "video/mp4", upsert: true });
     if (uploadError) throw new Error(`Prism scene ${active.index + 1} could not be saved. Resume to retry.`);
     const storedUrl = sb.storage.from("ugc-generated").getPublicUrl(path).data.publicUrl;
@@ -135,7 +145,7 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
     return advanceFilm(sb, userId, adId);
   }
 
-  const next = scenes.find(scene => sceneState(scene).status === "pending");
+  const next = scenes.find(scene => sceneState(scene).status === "pending" && (!film.storyboard || scene.index === film.selectedScene));
   if (next) {
     const state = sceneState(next);
     const { data: admin } = await sb.rpc("has_role", { _user_id: userId, _role: "admin" });
@@ -143,18 +153,20 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
       const { data: subscription } = await sb.from("subscriptions").select("credits,credits_used,renew_date,status").eq("user_id", userId).eq("status", "active").maybeSingle();
       if (!subscription || new Date(subscription.renew_date) <= new Date() || subscription.credits <= subscription.credits_used) {
         const error = "No plan credits remain. Completed film scenes are preserved; add credits, then resume.";
-        await saveAd(sb, adId, { ...copy, film: { ...film, state: "failed", error }, pipelineStage: "failed", error }, { status: "failed" });
+        await saveAd(sb, adId, { ...copy, film: { ...film, ...(film.storyboard ? { selectedScene: null } : {}), state: "failed", error }, pipelineStage: "failed", error }, { status: "failed" });
         return { adId, status: "failed", error, scenes: publicScenes(scenes) };
       }
     }
     const draft = copy.draft as { aspectRatio?: string; productImages?: string[]; characterSnapshot?: { imagePaths?: string[] } };
     const referenceImages = [...(draft.productImages || [])];
-    if (draft.characterSnapshot?.imagePaths?.length) {
+    if (!film.storyboard && draft.characterSnapshot?.imagePaths?.length) {
       const { data: signed, error: signedError } = await sb.storage.from("character-references").createSignedUrls(draft.characterSnapshot.imagePaths, 3600);
       if (signedError || !signed || signed.some(image => image.error || !image.signedUrl)) throw new Error("Character references could not be renewed. Resume after checking the saved character photos.");
       referenceImages.push(...signed.flatMap(image => image.signedUrl ? [image.signedUrl] : []));
     }
-    const job = await submitPrismClip({
+    const previous = scenes.find(scene => scene.index === next.index - 1);
+    const startImageUrl = film.storyboard ? storyboardStartFrame({ ...state, index: next.index }, previous ? { ...sceneState(previous), index: previous.index } : undefined) : null;
+    const job = film.storyboard && startImageUrl ? await submitStoryboardClip({ adId, sceneIndex: next.index, attempt: Number(state.attempt || 0), prompt: String(state.text || ""), startImageUrl, aspectRatio: String(draft.aspectRatio || "16:9"), duration: Number(state.duration || 15) }) : await submitPrismClip({
       adId,
       sceneIndex: next.index,
       prompt: String(state.text || state.prompt || ""),
@@ -163,7 +175,7 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
       aspectRatio: String(draft.aspectRatio || ad.aspect_ratio || "16:9"),
       attempt: Math.max(0, Math.floor(Number(state.attempt || 0))),
     });
-    const renderingState = { ...state, status: "rendering", workflowId: job.workflowId, error: null, attempt: Math.max(0, Math.floor(Number(state.attempt || 0))) };
+    const renderingState = { ...state, ...(film.storyboard ? { startImageUrl, endFrameUrl: null, sourceVideoUrl: state.referenceMode !== "custom" && previous ? sceneState(previous).videoUrl : null } : {}), status: "rendering", workflowId: job.workflowId, error: null, attempt: Math.max(0, Math.floor(Number(state.attempt || 0))) };
     const { error: renderingSaveError } = await sb.from("video_scenes").update({ prompt: renderingState, error_message: null }).eq("id", next.id);
     if (renderingSaveError) throw new Error("The Prism job was accepted but could not be recorded. Resume uses the same idempotent job before charging again.");
     if (!admin) {
@@ -173,7 +185,7 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
         const error = "No plan credits remain. The new Prism clip was cancelled and completed scenes are preserved.";
         const failedState = { ...renderingState, status: "failed", error, attempt: Math.max(0, Math.floor(Number(renderingState.attempt || 0))) + 1 };
         await sb.from("video_scenes").update({ prompt: failedState, error_message: error }).eq("id", next.id);
-        await saveAd(sb, adId, { ...copy, film: { ...film, state: "failed", error }, pipelineStage: "failed", error }, { status: "failed" });
+        await saveAd(sb, adId, { ...copy, film: { ...film, ...(film.storyboard ? { selectedScene: null } : {}), state: "failed", error }, pipelineStage: "failed", error }, { status: "failed" });
         return { adId, status: "failed", error, scenes: publicScenes(scenes.map(scene => scene.id === next.id ? { ...scene, prompt: failedState } : scene)) };
       }
     }
@@ -183,6 +195,11 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
     return { adId, status: "processing", stage, scenes: publicScenes(refreshed) };
   }
 
+  if (film.storyboard && scenes.some(scene => sceneState(scene).status !== "done")) {
+    const stage = "Storyboard · Review and render each scene";
+    await saveAd(sb, adId, { ...copy, film: { ...film, selectedScene: null, state: "storyboard_review" }, pipelineStage: stage }, { status: "processing" });
+    return { adId, status: "storyboard_review", stage, scenes: publicScenes(scenes) };
+  }
   const clips = scenes.map(scene => {
     const state = sceneState(scene);
     if (state.status !== "done" || !state.videoUrl) throw new Error("Every scene must finish before final assembly.");
@@ -190,7 +207,7 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
   });
   if (!clips.length) throw new Error("This film has no saved clips to join.");
   const stage = "Clips ready · Join in browser";
-  await saveAd(sb, adId, { ...copy, film: { ...film, assemblyProvider: "browser-ffmpeg", state: "awaiting_assembly", renderId: null, error: null }, pipelineStage: stage, error: null }, { status: "processing", video_progress: 95 });
+  await saveAd(sb, adId, { ...copy, film: { ...film, ...(film.storyboard ? { selectedScene: null } : {}), assemblyProvider: "browser-ffmpeg", state: "awaiting_assembly", renderId: null, error: null }, pipelineStage: stage, error: null }, { status: "processing", video_progress: 95 });
   return { adId, status: "awaiting_assembly", stage, scenes: publicScenes(scenes) };
 }
 

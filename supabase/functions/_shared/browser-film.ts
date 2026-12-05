@@ -11,7 +11,7 @@ async function readyFilm(sb: SupabaseClient, userId: string, adId: string) {
   if (!copy?.film) throw new Error("This is not a film project.");
   const clips = orderedAssemblyClips(scenes || [], Number(copy.film.sceneCount));
   const base = sb.storage.from("ugc-generated").getPublicUrl(`${userId}/`).data.publicUrl;
-  if (clips.some(clip => clip.videoUrl !== `${base}film-${adId}-scene-${clip.index + 1}.mp4`)) throw new Error("The film references must be saved clips belonging to this project.");
+  if (clips.some(clip => clip.videoUrl !== `${base}film-${adId}-scene-${clip.index + 1}${copy.film.storyboard ? `-attempt-${clip.attempt}` : ""}.mp4`)) throw new Error("The film references must be saved clips belonging to this project.");
   return { copy, clips };
 }
 

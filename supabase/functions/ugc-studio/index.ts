@@ -18,6 +18,7 @@ import { createFilmPlanShell, filmCreditCost, PRISM_MODEL_ID } from "../_shared/
 import { sogniConfigured } from "../_shared/sogni-prism.ts";
 import { advanceFilm, filmStartValidation, initializeFilm, resumeFilm } from "../_shared/film-runner.ts";
 import { prepareBrowserFilm, beginBrowserFilmUpload, completeBrowserFilm } from "../_shared/browser-film.ts";
+import { handleStoryboard } from "../_shared/storyboard.ts";
 import type {} from "../_shared/ai-gateway/models.d.ts";
 const Script = z.object({ angle: z.string(), hook: z.string(), body: z.string(), cta: z.string(), caption: z.string() });
 const Cinema=z.object({title:z.string().trim().max(200),synopsis:z.string().trim().max(2000),genre:z.string().max(100),screenplay:z.string().max(20000),location:z.string().max(200),camera:z.string().max(200),lighting:z.string().max(200),subject:z.string().max(2000)});
@@ -27,7 +28,7 @@ const CharacterInput = z.discriminatedUnion("action", [
  z.object({action:z.literal("character-save"),id:z.string().uuid().optional(),name:z.string().trim().min(1).max(100),imagePaths:z.array(z.string().min(1).max(300)).min(1).max(3)}),
  z.object({action:z.literal("character-delete"),id:z.string().uuid()})
 ]);
-const Input=z.object({ action:z.enum(["scripts","image","reference-image","video","motion","film-plan","film"]), draft:Draft });
+const Input=z.object({ action:z.enum(["scripts","image","reference-image","video","motion","film-plan","film","storyboard-create"]), draft:Draft.extend({storyboardId:z.string().uuid().nullable().optional(),storyboardScene:z.number().int().min(0).max(39).optional()}) });
 function json(body:unknown,status=200){return new Response(JSON.stringify(body),{status,headers:{...corsHeaders,"Content-Type":"application/json"}});}
 Deno.serve(async req=>{
  if(req.method==="OPTIONS") return new Response("ok",{headers:corsHeaders});
@@ -39,6 +40,7 @@ Deno.serve(async req=>{
   const ownerEmail=(Deno.env.get("OWNER_LOGIN_EMAIL")||"").trim().toLowerCase();
   if(!ownerEmail||user.email?.trim().toLowerCase()!==ownerEmail) return json({error:"This studio is private to the account owner."},403);
   const body=await req.json();
+  if (["storyboard-status","storyboard-save","storyboard-render","storyboard-frame"].includes(body?.action)) return json(await handleStoryboard(sb,user.id,body));
   if (["film-assembly-info", "film-assembly-upload", "film-assembly-complete"].includes(body?.action)) {
    const input=z.object({action:z.enum(["film-assembly-info","film-assembly-upload","film-assembly-complete"]),adId:z.string().uuid(),path:z.string().max(300).optional()}).safeParse(body);
    if(!input.success)return json({error:"Choose a saved film project."},400);
@@ -170,11 +172,19 @@ Deno.serve(async req=>{
    if(!output.success) return json({error:`AI did not return the required ${shell.length} film scenes. Try planning again.`},502);
    return json({scenes:output.data.scenes.map((scene,index)=>({...scene,duration:shell[index].duration})),durationSec:draft.filmDuration,creditCost:filmCreditCost(draft.filmDuration)});
   }
-  if(action==="film"){
+  if(action==="film"||action==="storyboard-create"){
    const invalid=filmStartValidation(draft); if(invalid) return json({error:invalid},400);
-   if(!admin&&subscription&&subscription.credits-subscription.credits_used<filmCreditCost(draft.filmDuration)) return json({error:`This ${draft.filmDuration/60}-minute film needs ${filmCreditCost(draft.filmDuration)} available plan credits. No credits were charged.`,code:"NO_SUBSCRIPTION"},402);
+   if(action==="film"&&!admin&&subscription&&subscription.credits-subscription.credits_used<filmCreditCost(draft.filmDuration)) return json({error:`This ${draft.filmDuration/60}-minute film needs ${filmCreditCost(draft.filmDuration)} available plan credits. No credits were charged.`,code:"NO_SUBSCRIPTION"},402);
   }
   if(action==="motion"){const invalid=validateMotionScript(script); if(invalid) return json({error:invalid},400);}
+  if(action==="storyboard-create") {
+   const {data:project,error}=await sb.from("generated_ads").insert({user_id:user.id,email:user.email||"",product_image_url:draft.productImages[0]||"",style_template:"prism-long-film",aspect_ratio:draft.aspectRatio,status:"processing",ad_copy:{draft,productName:draft.productName,pipelineStage:"Storyboard · Review scene images",film:{provider:"sogni",model:PRISM_MODEL_ID,storyboard:true,state:"storyboard_review",selectedScene:null,durationSec:draft.filmDuration,sceneCount:draft.filmScenes.length,creditCost:filmCreditCost(draft.filmDuration),nativeAudio:true}}}).select("id").single();
+   if(error||!project)throw new Error("Could not save the storyboard.");
+   await initializeFilm(sb,user.id,project.id,draft);
+   const {data:saved}=await sb.from("generated_ads").select("ad_copy").eq("id",project.id).eq("user_id",user.id).single();
+   await sb.from("generated_ads").update({ad_copy:{...saved?.ad_copy,draft:{...draft,storyboardId:project.id}}}).eq("id",project.id).eq("user_id",user.id);
+   return json(await handleStoryboard(sb,user.id,{action:"storyboard-status",adId:project.id}));
+  }
   let characterUrls:string[]=[];
   if(draft.characterId){
    const {data:character,error}=await sb.from("ugc_characters").select("id,name,image_paths").eq("id",draft.characterId).eq("user_id",user.id).maybeSingle();
@@ -192,7 +202,8 @@ Deno.serve(async req=>{
    return json(await advanceFilm(sb,user.id,ad.id));
   }
   const basePrompt=cinema?`Create a natural detailed cinematic reference photograph for ${draft.productName}. Story: ${draft.benefit}. Subject: ${draft.cinema?.subject}. Setting: ${draft.cinema?.location||draft.setting}. Camera: ${draft.cinema?.camera}. Lighting: ${draft.cinema?.lighting}. Direction: ${draft.customDirection}. ${action==="video"?"One adult speaker facing the camera, face centered and clearly visible, mouth closed, chest-up composition.":"One coherent frame, not a collage or storyboard."} Preserve the supplied reference identities and appearance. Aspect ratio ${draft.aspectRatio}. No text overlays.`:action==="video"?`Photorealistic vertical selfie-style UGC frame of one creator facing the camera, mouth closed, face clearly visible and centered, holding the exact product from the reference images near their chest. Product: ${draft.productName}. Creator appearance: ${JSON.stringify(draft.demographics)}. Setting: ${draft.setting}. Tone: ${draft.tone}. Natural lighting, no text overlays, aspect ratio ${draft.aspectRatio}.`:`Create a realistic product-focused UGC advertising photo. Preserve the exact product, packaging, color and brand from these reference images. Product: ${draft.productName}. Known benefit: ${draft.benefit}. Style: ${draft.imageStyle}. Framework: ${draft.framework}. Setting: ${draft.setting}. Creator appearance: ${JSON.stringify(draft.demographics)}. Tone: ${draft.tone}. Direction: ${draft.customDirection}. Aspect ratio ${draft.aspectRatio}. No invented testimonials, text overlays or medical transformations.`;
-  const prompt=enforceVisualQuality(basePrompt);
+  const sceneDirection=draft.storyboardScene!==undefined?draft.filmScenes[draft.storyboardScene]?.prompt:undefined;
+  const prompt=enforceVisualQuality(sceneDirection?`Create a single cinematic opening-frame photograph for this scene: ${sceneDirection}. Cast: ${draft.cinema?.subject||"Use supplied references"}. Match the supplied character references exactly: face, hair, clothing and proportions. Preserve pose, lighting and background from the previous scene reference unless the scene direction requires a change. ${draft.customDirection}. Aspect ratio ${draft.aspectRatio}. No collage, text or overlays.`:basePrompt);
   const identity=draft.characterSnapshot?characterDirection(draft.characterSnapshot.name,draft.productImages.length,characterUrls.length):"";
   if(action==="motion"){
    if(!motionKey) throw new Error("Product Motion rendering is not configured.");

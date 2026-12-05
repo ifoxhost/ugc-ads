@@ -1,0 +1,71 @@
+import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { z } from "npm:zod@4";
+import { advanceFilm } from "./film-runner.ts";
+import { storyboardFramePath, storyboardStartFrame } from "./storyboard-rules.ts";
+
+const Input = z.object({ action: z.enum(["storyboard-status", "storyboard-save", "storyboard-render", "storyboard-frame"]), adId: z.string().uuid(), index: z.number().int().min(0).max(39).optional(), prompt: z.string().trim().min(1).max(7000).optional(), referenceMode: z.enum(["previous", "custom"]).optional(), imageAdId: z.string().uuid().optional(), path: z.string().max(300).optional(), videoUrl: z.string().url().optional() });
+export async function handleStoryboard(sb: SupabaseClient, userId: string, body: unknown) {
+  const parsed = Input.safeParse(body);
+  if (!parsed.success) throw Object.assign(new Error("Choose a valid storyboard, scene and reference."), { statusCode: 400 });
+  const input = parsed.data;
+  const { data: ad, error } = await sb.from("generated_ads").select("id,status,ad_copy").eq("id", input.adId).eq("user_id", userId).is("deleted_at", null).maybeSingle();
+  if (error || !ad || !ad.ad_copy?.film?.storyboard) throw new Error("Choose a new storyboard project; existing films are unchanged.");
+  const copy = ad.ad_copy;
+  const { data: scenes, error: sceneError } = await sb.from("video_scenes").select("id,index,prompt").eq("ad_id", ad.id).eq("user_id", userId).order("index");
+  if (sceneError || !scenes?.length) throw new Error("Could not load the storyboard.");
+  if (input.action === "storyboard-status") {
+    if (ad.status === "completed") return { adId: ad.id, status: "completed", scenes: scenes.map(s => ({ ...s.prompt, prompt: s.prompt.text, index: s.index, id: s.id })) };
+    if (scenes.some(s => s.prompt.status === "rendering") || copy.film.selectedScene !== null && copy.film.selectedScene !== undefined) return advanceFilm(sb, userId, ad.id);
+    return { adId: ad.id, status: scenes.every(s => s.prompt.status === "done") ? "awaiting_assembly" : "storyboard_review", scenes: scenes.map(s => ({ ...s.prompt, prompt: s.prompt.text, index: s.index, id: s.id })) };
+  }
+  if (ad.status === "completed") throw new Error("This film is saved. Start a new storyboard to make another version.");
+  const scene = scenes.find(s => s.index === input.index);
+  if (!scene) throw new Error("Choose a storyboard scene.");
+  const state = scene.prompt;
+  if (scenes.some(s => s.prompt.status === "rendering")) throw new Error("Wait for the rendering scene to finish before editing or rendering another.");
+  let frameUrl: string | undefined;
+  if (input.path) {
+    if (!storyboardFramePath(userId, input.path)) throw new Error("Choose a reference uploaded to your account.");
+    const file = input.path.split("/")[1];
+    const { data: files, error: fileError } = await sb.storage.from("product-images").list(userId, { search: file });
+    if (fileError || !files?.some(f => f.name === file && /^image\/(png|jpeg|webp)$/.test(f.metadata?.mimetype || ""))) throw new Error("The uploaded frame is missing or invalid.");
+    frameUrl = sb.storage.from("product-images").getPublicUrl(input.path).data.publicUrl;
+  }
+  if (input.action === "storyboard-frame") {
+    if (!frameUrl || state.status !== "done" || input.videoUrl !== state.videoUrl) throw new Error("Capture the final frame of this scene's current saved clip.");
+    const { error: saved } = await sb.from("video_scenes").update({ prompt: { ...state, endFrameUrl: frameUrl } }).eq("id", scene.id).eq("user_id", userId);
+    if (saved) throw new Error("Could not save the continuation frame.");
+    return { endFrameUrl: frameUrl };
+  }
+  if (input.action === "storyboard-save") {
+    if (input.imageAdId) {
+      const { data: image } = await sb.from("generated_ads").select("generated_image_url,status,ad_copy").eq("id", input.imageAdId).eq("user_id", userId).maybeSingle();
+      if (!image || image.ad_copy?.draft?.storyboardScene !== scene.index || image.ad_copy?.draft?.storyboardId !== ad.id) throw new Error("Choose an image generated for this scene.");
+      if (image.status === "completed" && image.generated_image_url) frameUrl = image.generated_image_url;
+      else if (!["processing", "finalizing"].includes(image.status)) throw new Error("This scene image failed. Keep the current reference or generate a new image.");
+    }
+    const updated = { ...state, ...(input.prompt ? { text: input.prompt } : {}), ...(input.referenceMode ? { referenceMode: input.referenceMode } : {}), ...(input.imageAdId ? { pendingImageAdId: frameUrl ? null : input.imageAdId } : {}), ...(frameUrl ? { startImageUrl: frameUrl, referenceMode: "custom", imageAdId: input.imageAdId || null, pendingImageAdId: null } : {}) };
+    const { error: saved } = await sb.from("video_scenes").update({ prompt: updated }).eq("id", scene.id).eq("user_id", userId);
+    if (saved) throw new Error("Could not save the scene.");
+    const filmScenes = (copy.draft?.filmScenes || []).map((s: Record<string, unknown>, index: number) => index === scene.index ? { ...s, prompt: updated.text, startImageUrl: updated.startImageUrl || null, referenceMode: updated.referenceMode, imageAdId: updated.pendingImageAdId || updated.imageAdId || null } : s);
+    const { error: draftError } = await sb.from("generated_ads").update({ad_copy:{...copy,draft:{...copy.draft,storyboardId:ad.id,filmScenes}}}).eq("id",ad.id).eq("user_id",userId);
+    if (draftError) throw new Error("Scene saved but draft could not be updated. Refresh before editing again.");
+    return { saved: true };
+  }
+  const previous = scenes.find(s => s.index === scene.index - 1);
+  storyboardStartFrame({ ...state, index: scene.index }, previous ? { ...previous.prompt, index: previous.index } : undefined);
+  if (state.failureCode === "SOGNI_OUTPUT_WITHHELD") throw new Error(state.error || "The provider withheld this scene. Change the scene before starting a new request.");
+  const { data: claimed, error: claimError } = await sb.from("generated_ads").update({ status: "processing", ad_copy: { ...copy, error: null, film: { ...copy.film, selectedScene: scene.index, state: "queued", error: null } } }).eq("id", ad.id).eq("user_id", userId).is("ad_copy->film->>selectedScene", null).select("id").maybeSingle();
+  if (claimError || !claimed) throw new Error("Another scene request is in progress. Refresh its status first.");
+  const updated = { ...state, status: "pending", workflowId: null, error: null, endFrameUrl: null, versions: [...(state.versions || []), ...(state.status === "done" && state.videoUrl ? [state.videoUrl] : [])], attempt: Number(state.attempt || 0) + (state.status === "done" ? 1 : 0) };
+  const { error: saveError } = await sb.from("video_scenes").update({ prompt: updated }).eq("id", scene.id).eq("user_id", userId);
+  if (saveError) {
+    await sb.from("generated_ads").update({ad_copy:copy}).eq("id",ad.id).eq("user_id",userId);
+    throw new Error("Could not queue the scene.");
+  }
+  try { return await advanceFilm(sb, userId, ad.id); }
+  catch (e) {
+    await sb.from("generated_ads").update({ ad_copy: { ...copy, film: { ...copy.film, selectedScene: null } } }).eq("id", ad.id).eq("user_id", userId);
+    throw e;
+  }
+}

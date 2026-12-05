@@ -1,6 +1,7 @@
 import { enforceVisualQuality } from "./visual-quality.ts";
 import { PRISM_MODEL_ID, prismDimensions } from "./long-film.ts";
 import { sogniResultCoordinates, sogniResultWithheld, SOGNI_OUTPUT_WITHHELD, withheldMessage } from "./sogni-result-rules.ts";
+import { STORYBOARD_SELECTOR } from "./storyboard-rules.ts";
 
 const SOGNI_GATEWAY = "https://connector-gateway.lovable.dev/udc_sogni_ai";
 
@@ -134,6 +135,26 @@ export async function inspectSogniArtifact(artifact: unknown, model: string): Pr
   if (!target) return null;
   const payload = await sogniRequest(`/v2/projects/${encodeURIComponent(target.projectId)}`, {}, model);
   return sogniResultWithheld(payload?.data?.project, target.resultId) ? withheldMessage(model) : null;
+}
+
+export function storyboardWorkflowBody(options: { prompt: string; startImageUrl: string; aspectRatio: string; duration: number }) {
+  return {
+    input: { title: "Storyboard scene", steps: [{ id: "clip", toolName: "animate_photo", arguments: {
+      videoModel: STORYBOARD_SELECTOR, sourceImageIndex: -1, duration: options.duration,
+      prompt: `How the reference pictures align with the target video — Picture 1 aligns with the 0.00-second mark of the target video.\n\nintegrated_multimodal_description: [Shot 1] ${enforceVisualQuality(`Use the supplied image as the exact opening frame. Continue its character identity, wardrobe, pose, lighting and environment; change only what the scene direction requires. Scene direction: ${options.prompt}`, true)}\noverall_soundscape: Natural scene sound and any dialogue explicitly requested in the scene direction.\nnon_diegetic_music: None.`,
+      ...prismDimensions(options.aspectRatio), generateAudio: true,
+    } }] },
+    media_references: [{ kind: "image", url: options.startImageUrl }],
+    billing_mode: "auto", token_type: "auto", confirm_cost: true, app_source: "ugc-ads-studio",
+    safe_content_filter: true,
+  };
+}
+
+export async function submitStoryboardClip(options: { adId: string; sceneIndex: number; attempt: number; prompt: string; startImageUrl: string; aspectRatio: string; duration: number }) {
+  const payload = await sogniRequest("/v1/creative-agent/workflows", { method: "POST", headers: { "Idempotency-Key": prismIdempotencyKey(options.adId, options.sceneIndex, options.attempt) }, body: JSON.stringify(storyboardWorkflowBody(options)) });
+  const workflowId = payload?.data?.workflow?.workflowId;
+  if (typeof workflowId !== "string" || !workflowId) throw new Error("Sogni did not return a scene job. No plan credit was charged.");
+  return { workflowId };
 }
 
 export async function renewSogniResultUrl(url: string): Promise<string> {
