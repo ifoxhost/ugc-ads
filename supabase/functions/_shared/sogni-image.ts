@@ -1,4 +1,4 @@
-import { sogniRequest } from "./sogni-prism.ts";
+import { inspectSogniArtifact, sogniRequest } from "./sogni-prism.ts";
 import { seedreamValidation, seedreamWorkflow } from "./seedream-rules.ts";
 const record=(value:unknown):Record<string,unknown>=>value&&typeof value==="object"?value as Record<string,unknown>:{};
 export async function submitSeedreamImage(adId:string,prompt:string,references:string[],ratio:string,consent:boolean) {
@@ -14,7 +14,8 @@ export async function checkSeedreamImage(workflowId:string):Promise<{state:"runn
  if(status==="completed") {
   const steps=Array.isArray(workflow.steps)?workflow.steps:[];const artifacts=[...steps.flatMap(step=>Array.isArray(record(step).artifacts)?record(step).artifacts as unknown[]:[]),...(Array.isArray(workflow.artifacts)?workflow.artifacts:[])].map(record);
   const image=artifacts.find(item=>typeof item.url==="string"&&item.url.startsWith("https://")&&(/image|png|jpeg|webp/.test(String(item.type||item.kind||""))||/\.(png|jpe?g|webp)(\?|$)/i.test(item.url)));
-  return image?{state:"done",imageUrl:String(image.url)}:{state:"failed",error:"Seedream completed without a usable image. No plan credit was charged."};
+  if(image){const withheld=await inspectSogniArtifact(image,"Seedream image");return withheld?{state:"failed",error:withheld}:{state:"done",imageUrl:String(image.url)};}
+  return {state:"failed",error:"Seedream completed without a usable image. No plan credit was charged."};
  }
  if(["failed","partial_failure","cancelled","canceled","waiting_for_user"].includes(status)) {
   const steps=Array.isArray(workflow.steps)?workflow.steps:[];const step=steps.map(record).find(item=>item.error);const detail=record(step?.error);

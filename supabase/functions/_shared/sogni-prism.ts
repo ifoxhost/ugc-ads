@@ -1,5 +1,6 @@
 import { enforceVisualQuality } from "./visual-quality.ts";
 import { PRISM_MODEL_ID, prismDimensions } from "./long-film.ts";
+import { sogniResultCoordinates, sogniResultWithheld, SOGNI_OUTPUT_WITHHELD, withheldMessage } from "./sogni-result-rules.ts";
 
 const SOGNI_GATEWAY = "https://connector-gateway.lovable.dev/udc_sogni_ai";
 
@@ -115,8 +116,27 @@ export async function submitPrismClip(options: {
   return { workflowId };
 }
 
+export async function inspectSogniArtifact(artifact: unknown, model: string): Promise<string | null> {
+  const target = sogniResultCoordinates(artifact);
+  if (!target) return null;
+  const payload = await sogniRequest(`/v2/projects/${encodeURIComponent(target.projectId)}`, {}, model);
+  return sogniResultWithheld(payload?.data?.project, target.resultId) ? withheldMessage(model) : null;
+}
+
+export async function renewSogniResultUrl(url: string): Promise<string> {
+  const target = sogniResultCoordinates({ url });
+  if (!target) return url;
+  const params = new URLSearchParams({ jobId: target.projectId, type: "complete" });
+  params.set(target.kind === "image" ? "imageId" : "id", target.resultId);
+  const endpoint = target.kind === "image" ? "image" : "media";
+  const payload = await sogniRequest(`/v1/${endpoint}/downloadUrl?${params}`, {}, "result download");
+  const renewed = payload?.data?.downloadUrl;
+  if (typeof renewed !== "string" || !renewed.startsWith("https://")) throw new Error("Sogni did not return a renewed download address.");
+  return renewed;
+}
+
 export async function checkPrismClip(workflowId: string): Promise<
-  { state: "running"; status: string } | { state: "done"; videoUrl: string } | { state: "failed"; error: string }
+  { state: "running"; status: string } | { state: "done"; videoUrl: string } | { state: "failed"; error: string; code?: string }
 > {
   const payload = await sogniRequest(`/v1/creative-agent/workflows/${encodeURIComponent(workflowId)}`);
   const workflow = payload?.data?.workflow || payload?.workflow;
@@ -127,7 +147,11 @@ export async function checkPrismClip(workflowId: string): Promise<
     const artifacts = [...stepArtifacts, ...(Array.isArray(workflow?.artifacts) ? workflow.artifacts : [])];
     const artifact = artifacts.find((item: { url?: unknown; type?: string; kind?: string }) => typeof item?.url === "string" && (!item.type && !item.kind || /video|mp4/i.test(`${item.type || ""} ${item.kind || ""}`)) || typeof item?.url === "string" && /\.mp4(?:\?|$)/i.test(item.url));
     const url = artifact?.url;
-    if (typeof url === "string" && url) return { state: "done", videoUrl: url };
+    if (typeof url === "string" && url) {
+      const withheld = await inspectSogniArtifact(artifact, "Prism scene");
+      if (withheld) return { state: "failed", error: withheld, code: SOGNI_OUTPUT_WITHHELD };
+      return { state: "done", videoUrl: url };
+    }
     if (status === "partial_failure") return { state: "failed", error: "Prism finished without a usable scene video. Resume to retry this scene." };
   }
   if (status === "completed") return { state: "failed", error: "Prism completed without a video file. Resume to retry this scene." };

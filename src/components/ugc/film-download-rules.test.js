@@ -22,6 +22,21 @@ function stubFetch(responses) {
 }
 
 describe("Film clip downloads", () => {
+  test("a 404 retries a renewed address rather than the stale link", async () => {
+    const stub = stubFetch([{ ok: false, status: 404 }, { ok: true, bytes: bigBytes() }]);
+    try {
+      const bytes = await downloadVideo("https://example.test/old.mp4", "Prism scene 1", 3, 1, async () => "https://example.test/new.mp4");
+      expect(bytes.length).toBe(2048);
+      expect(stub.seen).toEqual(["https://example.test/old.mp4", "https://example.test/new.mp4"]);
+    } finally { stub.restore(); }
+  });
+  test("a renewal outage preserves the accepted render instead of declaring it lost", async () => {
+    const stub = stubFetch([{ ok: false, status: 404 }]);
+    try {
+      await expect(downloadVideo("https://example.test/old.mp4", "Prism scene 1", 3, 1, async () => { throw new Error("Sogni unavailable"); })).rejects.toThrow("Resume to retry the existing render");
+      expect(stub.seen.length).toBe(1);
+    } finally { stub.restore(); }
+  });
   test("a reachable clip is returned in full", async () => {
     const stub = stubFetch([{ ok: true, bytes: bigBytes() }]);
     try {

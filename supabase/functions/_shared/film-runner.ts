@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { filmCreditCost, PRISM_CLIP_SECONDS, PRISM_MODEL_ID, validateFilmPlan } from "./long-film.ts";
-import { cancelPrismClip, checkPrismClip, submitPrismClip } from "./sogni-prism.ts";
+import { cancelPrismClip, checkPrismClip, renewSogniResultUrl, submitPrismClip } from "./sogni-prism.ts";
+import { SOGNI_OUTPUT_WITHHELD } from "./sogni-result-rules.ts";
 
 interface FilmSceneState {
   text?: string;
@@ -11,6 +12,8 @@ interface FilmSceneState {
   videoUrl?: string | null;
   error?: string | null;
   attempt?: number;
+  failureCode?: string | null;
+  downloadExhausted?: boolean;
 }
 
 function sceneState(scene: { prompt: unknown }): FilmSceneState {
@@ -46,11 +49,12 @@ async function saveAd(sb: SupabaseClient, adId: string, adCopy: Record<string, u
   if (error) throw new Error("Could not save film progress. Your completed clips remain stored.");
 }
 
-export async function downloadVideo(url: string, label: string, attempts = 3, delayMs = 2000): Promise<Uint8Array> {
+export async function downloadVideo(url: string, label: string, attempts = 3, delayMs = 2000, renew?: (url: string) => Promise<string>): Promise<Uint8Array> {
   let lastError = "unknown error";
+  let currentUrl = url;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
-      const response = await fetch(url);
+      const response = await fetch(currentUrl);
       if (!response.ok) lastError = `HTTP ${response.status}`;
       else {
         const bytes = new Uint8Array(await response.arrayBuffer());
@@ -59,6 +63,11 @@ export async function downloadVideo(url: string, label: string, attempts = 3, de
       }
     } catch {
       lastError = "the file could not be reached";
+    }
+    if (renew && attempt + 1 < attempts) {
+      try { currentUrl = await renew(currentUrl); } catch (error) {
+        throw new Error(`${label} download address could not be renewed: ${error instanceof Error ? error.message : "Sogni is unavailable"}. Resume to retry the existing render.`);
+      }
     }
     if (attempt + 1 < attempts) await new Promise(resolve => setTimeout(resolve, delayMs * (attempt + 1)));
   }
@@ -95,7 +104,7 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
       return { adId, status: "processing", stage, scenes: publicScenes(scenes) };
     }
     if (result.state === "failed") {
-      const failedState = { ...state, status: "failed", error: result.error, attempt: Math.max(0, Math.floor(Number(state.attempt || 0))) + 1 };
+      const failedState = { ...state, status: "failed", error: result.error, failureCode: result.code || null, attempt: Math.max(0, Math.floor(Number(state.attempt || 0))) + 1 };
       await sb.from("video_scenes").update({ prompt: failedState, error_message: result.error }).eq("id", active.id);
       await saveAd(sb, adId, { ...copy, film: { ...film, state: "failed", error: result.error }, pipelineStage: "failed", error: result.error }, { status: "failed" });
       const refreshed = scenes.map(scene => scene.id === active.id ? { ...scene, prompt: failedState } : scene);
@@ -103,14 +112,15 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
     }
     let bytes: Uint8Array;
     try {
-      bytes = await downloadVideo(result.videoUrl, `Prism scene ${active.index + 1}`);
+      bytes = await downloadVideo(result.videoUrl, `Prism scene ${active.index + 1}`, 3, 2000, renewSogniResultUrl);
     } catch (downloadError) {
       const message = downloadError instanceof Error ? downloadError.message : `Prism scene ${active.index + 1} could not be downloaded.`;
-      const expiredState = { ...state, status: "failed", error: message, attempt: Math.max(0, Math.floor(Number(state.attempt || 0))) + 1 };
+      const renewalUnavailable = message.includes("download address could not be renewed");
+      const expiredState = { ...state, status: renewalUnavailable ? "rendering" : "failed", downloadExhausted: !renewalUnavailable, error: message, attempt: Math.max(0, Math.floor(Number(state.attempt || 0))) + (renewalUnavailable ? 0 : 1) };
       await sb.from("video_scenes").update({ prompt: expiredState, error_message: message }).eq("id", active.id);
       await saveAd(sb, adId, { ...copy, film: { ...film, state: "failed", error: message }, pipelineStage: "failed", error: message }, { status: "failed" });
       const refreshed = scenes.map(scene => scene.id === active.id ? { ...scene, prompt: expiredState } : scene);
-      return { adId, status: "failed", error: `${message} Resume to re-render this scene.`, scenes: publicScenes(refreshed) };
+      return { adId, status: "failed", error: renewalUnavailable ? message : `${message} Sogni's renewed address is still unavailable. Resume to re-render only this scene; a new render may use credits.`, scenes: publicScenes(refreshed) };
     }
     const path = `${userId}/film-${adId}-scene-${active.index + 1}.mp4`;
     const { error: uploadError } = await sb.storage.from("ugc-generated").upload(path, bytes, { contentType: "video/mp4", upsert: true });
@@ -188,10 +198,24 @@ export async function resumeFilm(sb: SupabaseClient, userId: string, adId: strin
   const { ad, scenes } = await loadFilm(sb, userId, adId);
   const copy = (ad.ad_copy || {}) as Record<string, any>;
   if (!copy.film) throw new Error("This is not a Prism long-film project.");
+  if (ad.status === "completed") return { adId, status: "completed", videoUrl: ad.generated_video_url, scenes: publicScenes(scenes) };
   const failed = scenes.find(scene => sceneState(scene).status === "failed");
   if (failed) {
     const state = sceneState(failed);
-    await sb.from("video_scenes").update({ prompt: { ...state, status: "pending", workflowId: null, error: null }, error_message: null }).eq("id", failed.id);
+    if (state.failureCode === SOGNI_OUTPUT_WITHHELD) return { adId, status: "failed", error: state.error, scenes: publicScenes(scenes) };
+    let recoverExisting = false;
+    // Historical 404 failures may actually be withheld outputs. Inspect before submitting a paid retry.
+    if (state.workflowId && state.error?.includes("could not be downloaded")) {
+      const existing = await checkPrismClip(state.workflowId);
+      if (existing.state === "failed" && existing.code === SOGNI_OUTPUT_WITHHELD) {
+        const blocked = { ...state, failureCode: existing.code, error: existing.error };
+        await sb.from("video_scenes").update({ prompt: blocked, error_message: existing.error }).eq("id", failed.id);
+        await saveAd(sb, adId, { ...copy, error: existing.error, film: { ...copy.film, error: existing.error } }, { status: "failed" });
+        return { adId, status: "failed", error: existing.error, scenes: publicScenes(scenes.map(scene => scene.id === failed.id ? { ...scene, prompt: blocked } : scene)) };
+      }
+      recoverExisting = !state.downloadExhausted && (existing.state === "done" || existing.state === "running");
+    }
+    await sb.from("video_scenes").update({ prompt: { ...state, status: recoverExisting ? "rendering" : "pending", workflowId: recoverExisting ? state.workflowId : null, downloadExhausted: false, error: null }, error_message: null }).eq("id", failed.id);
   }
   await saveAd(sb, adId, { ...copy, film: { ...copy.film, state: "queued", renderId: null, error: null }, pipelineStage: "Resuming long film", error: null }, { status: "processing" });
   return advanceFilm(sb, userId, adId);

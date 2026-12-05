@@ -75,7 +75,7 @@ export default function StudioWorkspace() {
  async function resumeLongFilm(adId:string){
   if(locked.current)return;locked.current=true;setBusy(true);setError("");
   try{const {data,error}=await supabase.functions.invoke("ugc-studio",{body:{action:"film-resume",adId}});if(error||data?.error)throw new Error(await functionError(error,data));setJobId(adId);setFilmScenes(data.scenes||[]);setFilmStage(data.stage||"Resuming film");await refresh();toast.success("Film resumed from its saved scenes");void pollVideo(adId,"film");}
-  catch(e){setError(e instanceof Error?e.message:"Could not resume film");}finally{setBusy(false);locked.current=false;}
+  catch(e){setError(e instanceof Error?e.message:"Could not resume film");await refresh();}finally{setBusy(false);locked.current=false;}
  }
  function next(){setError("");if(step===0&&!productReady){setError(readinessError);return;}if(step===1&&(cinematic?!draft.cinema?.screenplay.trim():!current?.hook.trim()||!current?.body.trim()||!current?.cta.trim())){setError(cinematic?"Write or draft the screenplay before continuing.":"Choose or write a complete hook, body, and CTA first.");return;}if(step===2&&draft.mediaType==="film"&&draft.filmScenes.length!==draft.filmDuration/15){setError("Plan all film scenes before continuing.");return;}setStep(s=>Math.min(3,s+1));}
  const editScript=(key:"hook"|"body"|"cta"|"caption",value:string)=>setDraft(d=>({...d,scripts:d.scripts.map((s,i)=>i===d.selectedScript?{...s,[key]:value}:s)}));
