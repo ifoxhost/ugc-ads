@@ -1,5 +1,6 @@
 import { enforceVisualQuality, NATURAL_REALISM, NATURAL_MOTION } from "../_shared/visual-quality.ts";
-import { parseStructuredOutput, readStructuredText, StructuredOutputError } from "../_shared/ugc-structured-output.ts";
+import { parseStructuredOutput, StructuredOutputError } from "../_shared/ugc-structured-output.ts";
+import { generateSogniPlan } from "../_shared/sogni-planning.ts";
 import { submitSeedreamImage } from "../_shared/sogni-image.ts";
 import { finishSeedreamJob } from "../_shared/seedream-job.ts";
 import { SEEDREAM_MODEL } from "../_shared/seedream-rules.ts";
@@ -14,7 +15,6 @@ import { buildMotionEdit, checkMotionRender, MOTION_CREDIT_COST, motionCaptions,
 import { createFilmPlanShell, filmCreditCost, PRISM_MODEL_ID } from "../_shared/long-film.ts";
 import { sogniConfigured } from "../_shared/sogni-prism.ts";
 import { advanceFilm, filmStartValidation, initializeFilm, resumeFilm } from "../_shared/film-runner.ts";
-import { streamResponse } from "npm:@lovable.dev/ai-gateway@0.1.21";
 import type {} from "../_shared/ai-gateway/models.d.ts";
 const Script = z.object({ angle: z.string(), hook: z.string(), body: z.string(), cta: z.string(), caption: z.string() });
 const Cinema=z.object({title:z.string().trim().max(200),synopsis:z.string().trim().max(2000),genre:z.string().max(100),screenplay:z.string().max(20000),location:z.string().max(200),camera:z.string().max(200),lighting:z.string().max(200),subject:z.string().max(2000)});
@@ -127,9 +127,8 @@ Deno.serve(async req=>{
   const motionKey=Deno.env.get("SHOTSTACK_API_KEY"); if(action==="motion"&&!motionKey) return json({error:"Product Motion rendering is not configured yet. Your draft is preserved; no credit was charged.",code:"MOTION_RENDER_UNAVAILABLE"},503);
   const key=Deno.env.get("LOVABLE_API_KEY"); if(!["motion","film"].includes(action)&&!key) return json({error:"AI generation is not configured."},503);
   if(action==="scripts"&&cinema){
-   const stream=await streamResponse({model:"openai/gpt-6.1-sol",instructions:`Write a natural ${draft.mediaType==="film"?"screenplay with scene headings, actions and dialogue":"on-camera spoken script with only words the speaker will say"} from the supplied story. Do not turn it into an advertisement, hook/CTA structure or product pitch. Preserve supplied character details. ${NATURAL_REALISM} ${NATURAL_MOTION}`,input:[{role:"user",content:[{type:"input_text",text:JSON.stringify(draft.cinema)}]}],text:{format:{type:"json_schema",name:"cinema_script",strict:true,schema:{type:"object",properties:{screenplay:{type:"string"}},required:["screenplay"],additionalProperties:false}}}});
-   const text=await readStructuredText(stream);
-   const output=z.object({screenplay:z.string().trim().min(1).max(20000)}).safeParse(parseStructuredOutput(text));
+   const result=await generateSogniPlan(`Write a natural ${draft.mediaType==="film"?"screenplay with scene headings, actions and dialogue":"on-camera spoken script with only words the speaker will say"} from the supplied story. Do not turn it into an advertisement, hook/CTA structure or product pitch. Preserve supplied character details. ${NATURAL_REALISM} ${NATURAL_MOTION}`,JSON.stringify(draft.cinema),{type:"object",properties:{screenplay:{type:"string"}},required:["screenplay"],additionalProperties:false});
+   const output=z.object({screenplay:z.string().trim().min(1).max(20000)}).safeParse(result);
    if(!output.success)return json({error:"AI did not return a usable screenplay. Your draft is preserved; try a new request when ready.",code:"AI_OUTPUT_INVALID"},502);
    return json(output.data);
   }
@@ -145,18 +144,16 @@ Deno.serve(async req=>{
   if(action==="film-plan"){
    const shell=createFilmPlanShell(draft.filmDuration);
    const brief=JSON.stringify({cinema:cinema?draft.cinema:undefined,product:draft.productName,audience:draft.audience,benefit:draft.benefit,offer:draft.offer,script,setting:draft.setting,tone:draft.tone,customDirection:draft.customDirection,aspectRatio:draft.aspectRatio,sceneCount:shell.length});
-   const stream=await streamResponse({
-    model:"openai/gpt-6.1-sol",
-    instructions:`${cinema?"Create a continuous narrative film scene plan from the synopsis and screenplay, not an advertisement. No sales hooks, offers or CTAs.":"Create a continuous cinematic product film scene plan."} ${NATURAL_REALISM} ${NATURAL_MOTION} Each prompt is a standalone 15-second MiniMax H3 Reference-to-Video direction with subject, setting, camera, action, lighting, and natural sound or dialogue. Preserve the exact product and supplied character identity across scenes, vary shots, build a coherent beginning-middle-end arc, and never invent claims, testimonials, discounts, certifications, or transformations. Do not request text overlays or subtitles.`,
-    input:[{role:"user",content:[{type:"input_text",text:`Return a JSON film plan with exactly ${shell.length} scenes from this brief: ${brief}`}]}],
-    text:{format:{type:"json_schema",name:"long_film_plan",strict:true,schema:{
+   const result=await generateSogniPlan(
+    `${cinema?"Create a continuous narrative film scene plan from the synopsis and screenplay, not an advertisement. No sales hooks, offers or CTAs.":"Create a continuous cinematic product film scene plan."} ${NATURAL_REALISM} ${NATURAL_MOTION} Each prompt is a standalone 15-second MiniMax H3 Reference-to-Video direction with subject, setting, camera, action, lighting, and natural sound or dialogue. Preserve the exact product and supplied character identity across scenes, vary shots, build a coherent beginning-middle-end arc, and never invent claims, testimonials, discounts, certifications, or transformations. Do not request text overlays or subtitles.`,
+    `Return a JSON film plan with exactly ${shell.length} scenes from this brief: ${brief}`,
+    {
      type:"object",
      properties:{scenes:{type:"array",minItems:shell.length,maxItems:shell.length,items:{type:"object",properties:{prompt:{type:"string"}},required:["prompt"],additionalProperties:false}}},
      required:["scenes"],additionalProperties:false
-    }}}
-   });
-   const text=await readStructuredText(stream);
-   const output=z.object({scenes:z.array(z.object({prompt:z.string().trim().min(1).max(7000)})).length(shell.length)}).safeParse(parseStructuredOutput(text));
+    }
+   );
+   const output=z.object({scenes:z.array(z.object({prompt:z.string().trim().min(1).max(7000)})).length(shell.length)}).safeParse(result);
    if(!output.success) return json({error:`AI did not return the required ${shell.length} film scenes. Try planning again.`},502);
    return json({scenes:output.data.scenes.map((scene,index)=>({...scene,duration:shell[index].duration})),durationSec:draft.filmDuration,creditCost:filmCreditCost(draft.filmDuration)});
   }

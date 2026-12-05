@@ -22,3 +22,4 @@
 - [x] Add Product Motion: three FLUX shots, timed text, optional Kokoro voiceover, Shotstack motion finishing, and one-credit enforcement.
 - [ ] Verify a completed Product Motion MP4 through Library playback/export: blocked by the fal.ai account's empty balance; rules, signed-in controls, error handling, and 911px layout are verified.
 - [ ] Video rendering and caption alignment: blocked by unavailable external UGC automation service and missing request/callback capability contract.
+- [x] Switch screenplay and film/scene planning to Sogni Qwen3.5 35B-A3B Abliterated; deployed, 61 tests passed, owner-session screenplay and four editable 15-second scenes returned HTTP 200 and appeared in the wizard; rendering unchanged. A later screenplay request hit a provider timeout, surfaced without switching models.
