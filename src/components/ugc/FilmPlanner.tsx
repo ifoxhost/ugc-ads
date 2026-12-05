@@ -1,4 +1,4 @@
-import { Clapperboard, Loader2, Sparkles } from "lucide-react";
+import { Clapperboard, Loader2, Sparkles, ImageIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -30,7 +30,7 @@ export default function FilmPlanner({ draft, busy, onChange, onPlan }: {
       <div><h3 className="text-sm font-medium">Editable scene directions</h3><p className="mt-1 text-xs text-muted-foreground">Review every scene before generation. Changing the film length clears the old plan so timing cannot drift.</p></div>
       {draft.filmScenes.map((scene, index) => <div key={index} className="space-y-2 rounded-md border border-border bg-background p-3">
         <div className="flex items-center justify-between gap-3"><Label htmlFor={`film-scene-${index}`}>Scene {index + 1}</Label><span className="text-xs text-muted-foreground">{index * 15}s–{(index + 1) * 15}s · 1 credit</span></div>
-        <Textarea id={`film-scene-${index}`} rows={4} maxLength={7000} value={scene.prompt} onChange={event => onChange({ filmScenes: draft.filmScenes.map((item, itemIndex) => itemIndex === index ? { ...item, prompt: event.target.value } : item) })} />
+        <div className="grid gap-3 sm:grid-cols-[160px_minmax(0,1fr)]"><div className="flex aspect-video items-center justify-center overflow-hidden rounded-md bg-secondary">{scene.startImageUrl ? <img src={scene.startImageUrl} alt={`Scene ${index + 1} script image`} className="h-full w-full object-contain"/> : <ImageIcon className="h-6 w-6 text-muted-foreground"/>}</div><Textarea id={`film-scene-${index}`} rows={4} maxLength={7000} value={scene.prompt} onChange={event => onChange({ filmScenes: draft.filmScenes.map((item, itemIndex) => itemIndex === index ? { ...item, prompt: event.target.value } : item) })} /></div>
       </div>)}
     </div>}
     <StoryboardEditor draft={draft} onChange={onChange}/>
