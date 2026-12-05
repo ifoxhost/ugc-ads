@@ -27,6 +27,5 @@ export default function SceneImageDownload({ url, name }: { url?: string | null;
     }
     downloadBlob(file, file.name);
   }
-  if (!url) return null;
-  return <div className="space-y-1"><Button variant="outline" disabled={!file} onClick={() => void download()}>{!file && !error ? <Loader2 className="mr-2 h-4 w-4 animate-spin"/> : <Download className="mr-2 h-4 w-4"/>}Download image</Button>{error && <p role="alert" className="text-xs text-destructive">{error}</p>}</div>;
+  return <div className="space-y-1"><Button variant="outline" disabled={!file} title={!url ? "Generate or replace the scene image first" : undefined} onClick={() => void download()}>{url && !file && !error ? <Loader2 className="mr-2 h-4 w-4 animate-spin"/> : <Download className="mr-2 h-4 w-4"/>}Download image</Button>{error && <p role="alert" className="text-xs text-destructive">{error}</p>}</div>;
 }
