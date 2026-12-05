@@ -8,3 +8,4 @@
 - Reusable characters use owner-scoped records and private reference storage; resolve the selected character server-side and pass its signed reference images separately from product images to preserve identity without trusting client URLs.
 - Product Motion uses three FLUX frames and Shotstack motion finishing inside `ugc-studio`, with optional Kokoro narration; keep it separate from OmniHuman and music pipelines, and retain frame URLs, captions, timing, and render status in `ad_copy.motion`.
 - Long films use MiniMax H3 Prism through the Sogni connector, persist resumable scene state in `video_scenes.prompt`, charge one plan credit per accepted 15-second clip, and assemble native-audio clips with Shotstack.
+- Dashboard and Library display completed film scenes through `FilmClipGallery` and owner-filtered `useStudioAds` reads; keep clips separate from parent-ad bulk deletion to preserve resumable film state.

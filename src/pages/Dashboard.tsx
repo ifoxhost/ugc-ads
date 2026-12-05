@@ -11,6 +11,8 @@ import { WeeklyActivityWidget } from "@/components/dashboard/WeeklyActivityWidge
 import { NewUserOnboarding } from "@/components/dashboard/NewUserOnboarding";
 import { AdThumbnail } from "@/components/dashboard/AdThumbnail";
 import { VideoPlayerModal } from "@/components/dashboard/VideoPlayerModal";
+import { useStudioAds } from "@/hooks/useStudioAds";
+import FilmClipGallery from "@/components/ugc/FilmClipGallery";
 interface GeneratedAd {
   id: string;
   created_at: string;
@@ -22,6 +24,7 @@ interface GeneratedAd {
 
 const Dashboard = () => {
   const navigate = useNavigate();
+  const { clips, error: clipsError } = useStudioAds();
   const { hasActiveSubscription, loading: subscriptionLoading } = useSubscription();
   const [subscriptionData, setSubscriptionData] = useState<any>(null);
   const [stats, setStats] = useState({
@@ -221,8 +224,8 @@ const Dashboard = () => {
               <Video className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">{stats.totalVideoAds}</div>
-              <p className="text-xs text-muted-foreground">Saved video creative</p>
+              <div className="text-2xl font-bold">{stats.totalVideoAds + clips.length}</div>
+              <p className="text-xs text-muted-foreground">Finished videos and ready film clips</p>
             </CardContent>
           </Card>
 
@@ -240,6 +243,15 @@ const Dashboard = () => {
             </CardContent>
           </Card>
         </div>
+
+        {clipsError && <p role="alert" className="mb-4 text-sm text-destructive">{clipsError}</p>}
+        {clips.length > 0 && <section className="mb-8" aria-label="Generated film clips">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-xl font-semibold">Generated film clips</h2>
+            <Button variant="outline" onClick={() => navigate("/library")}>View all <ArrowRight className="ml-2 h-4 w-4" /></Button>
+          </div>
+          <FilmClipGallery clips={clips.slice(0, 6)} />
+        </section>}
 
         {/* Quick Action - Create UGC Ad */}
         <div className="mb-8">
