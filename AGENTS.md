@@ -26,3 +26,4 @@
 - Story and scene planning send the synopsis, cast description and character/reference info as labelled binding inputs with shared fidelity guidance (_shared/story-fidelity.ts), so drafts cannot drift from the owner's brief.
 - New storyboards use explicit per-scene H3 first-frame renders and browser-captured final frames in owner storage; never upgrade historical/running films in place. Preserve prior clip versions and require fresh continuity after regeneration so edits cannot silently replace approved footage. New storyboard renders keep provider review enabled for non-explicit filmmaking.
 - SavedStoryboardDialog reads owner-scoped source scenes for film/video Edit actions; completed footage opens as a separate editable version, never an in-place render replacement.
+- Reference uploads open NameUploadedCharactersDialog; named photo groups use private storage and the existing character-save action, keeping naming separate from film generation.
