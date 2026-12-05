@@ -3,14 +3,13 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
+import { BrowserRouter, Routes, Route, useLocation, Navigate } from "react-router-dom";
 import Home from "./pages/Home";
 import UGCGenerator from "./pages/UGCGenerator";
 import Library from "./pages/Library";
 import Help from "./pages/Help";
 import Account from "./pages/Account";
 import Login from "./pages/Login";
-import Signup from "./pages/Signup";
 import ForgotPassword from "./pages/ForgotPassword";
 import ResetPassword from "./pages/ResetPassword";
 import Pricing from "./pages/Pricing";
@@ -94,7 +93,7 @@ const App = () => (
                   
                   {/* Guest only routes (redirect to dashboard if logged in) */}
                   <Route path="/login" element={<GuestRoute><Login /></GuestRoute>} />
-                  <Route path="/signup" element={<GuestRoute><Signup /></GuestRoute>} />
+                  <Route path="/signup" element={<Navigate to="/login" replace />} />
                   <Route path="/forgot-password" element={<GuestRoute><ForgotPassword /></GuestRoute>} />
                   <Route path="/reset-password" element={<ResetPassword />} />
                   

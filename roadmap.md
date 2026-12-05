@@ -1,4 +1,7 @@
 # UGC Ads Studio
+- [ ] Disable registration and restrict sign-in to admin@songdoe.com without exposing owner credentials.
+- [ ] Add long films up to 10 minutes using MiniMax H3 Prism reference-to-video clips, native audio, scene progress, and final assembly.
+- [ ] Verify owner-only entry, film timing/credit rules, provider configuration, and the signed-in studio flow.
 - [x] Add private reusable characters with 1–3 reference photos, selection, and generation conditioning.
 - [x] Verify character limits, signed-in save/reuse/edit/delete, and generation reference delivery with a completed image ad.
 - [x] Replace public branding, homepage, FAQ, pricing wording, and metadata.

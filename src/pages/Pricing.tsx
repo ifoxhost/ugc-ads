@@ -48,7 +48,7 @@ const Pricing = () => {
     { id: "pro", name: "Pro", price: "R499", period: "/month", badge: "Most Popular", features: ["100 monthly generation credits", "Product-focused ad creative", "Editable scripts & hooks", "Saved ad library"], cta: "Choose Pro", variant: "default" as const, highlight: true },
     { id: "studio", name: "Studio", price: "R1 299", period: "/month", features: ["400 monthly generation credits", "Product-focused ad creative", "Editable scripts & hooks", "Saved ad library"], cta: "Choose Studio", variant: "outline" as const },
   ];
-  const creditsTable = [{ action: "Current plan allowance and generation charges", credits: "Unchanged" }];
+  const creditsTable = [{ action: "Current plan allowance and existing generation charges", credits: "Unchanged" }, { action: "Long films with MiniMax H3 Prism", credits: "1 credit per 15-second scene" }];
 
   return (
     <div className="min-h-screen bg-background">

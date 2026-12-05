@@ -10,6 +10,7 @@ import { useSessionTracker } from "@/hooks/useSessionTracker";
 import { useSimpleRateLimit } from "@/hooks/useSimpleRateLimit";
 import { Eye, EyeOff, AlertCircle } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { isOwnerEmail } from "@/components/ugc/owner-access";
 
 interface LocationState {
   from?: { pathname: string };
@@ -34,6 +35,15 @@ const Login = () => {
 
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (!isOwnerEmail(email)) {
+      toast({
+        title: "Private studio",
+        description: "Sign-in is restricted to the account owner.",
+        variant: "destructive",
+      });
+      return;
+    }
     
     // Check rate limit before attempting login
     if (!checkRateLimit(email)) {
@@ -244,12 +254,9 @@ const Login = () => {
           Sign in with Google
         </Button>
 
-        <div className="mt-8 text-center text-sm">
-          <span className="text-muted-foreground">Don't have an account? </span>
-          <Link to="/signup" className="text-primary hover:underline font-medium">
-            Sign up now
-          </Link>
-        </div>
+        <p className="mt-8 text-center text-sm text-muted-foreground">
+          Private studio · New account registration is disabled.
+        </p>
       </div>
     </div>
   );

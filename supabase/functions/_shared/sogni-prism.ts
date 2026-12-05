@@ -1,0 +1,113 @@
+import { PRISM_MODEL_ID, prismDimensions } from "./long-film.ts";
+
+const SOGNI_GATEWAY = "https://connector-gateway.lovable.dev/udc_sogni_ai";
+
+export function sogniConfigured(): boolean {
+  return Boolean(Deno.env.get("LOVABLE_API_KEY")?.trim() && Deno.env.get("UDC_SOGNI_AI_API_KEY")?.trim());
+}
+
+function safeProviderText(input: string): string {
+  let text = input;
+  for (const name of ["LOVABLE_API_KEY", "UDC_SOGNI_AI_API_KEY"]) {
+    const value = Deno.env.get(name);
+    if (value) text = text.split(value).join("[REDACTED]");
+  }
+  return text.replace(/(Bearer|Key)\s+[A-Za-z0-9_\-:.]+/gi, "$1 [REDACTED]").slice(0, 800);
+}
+
+async function sogniRequest(path: string, init: RequestInit = {}) {
+  if (!sogniConfigured()) throw new Error("MiniMax H3 Prism is not connected. Connect Sogni and try again; no plan credit was charged.");
+  const response = await fetch(`${SOGNI_GATEWAY}${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${Deno.env.get("LOVABLE_API_KEY")}`,
+      "X-Connection-Api-Key": Deno.env.get("UDC_SOGNI_AI_API_KEY") || "",
+      "Content-Type": "application/json",
+      ...(init.headers || {}),
+    },
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    const safe = safeProviderText(text);
+    console.error("Sogni Prism request failed", { status: response.status, body: safe });
+    let providerMessage = "";
+    try { providerMessage = JSON.parse(text)?.message || ""; } catch { /* response was not JSON */ }
+    if (response.status === 402 || response.status === 403) throw new Error("Sogni could not start Prism. Check the Sogni plan or balance; no new plan credit was charged.");
+    if (response.status === 429) throw new Error("Sogni is rate-limiting new clips. Wait a moment, then resume the film; completed clips are preserved.");
+    throw new Error(safeProviderText(providerMessage) || `Sogni Prism request failed (${response.status}).`);
+  }
+  return text ? JSON.parse(text) : {};
+}
+
+export async function submitPrismClip(options: {
+  adId: string;
+  sceneIndex: number;
+  prompt: string;
+  duration: number;
+  imageUrls: string[];
+  aspectRatio: string;
+}): Promise<{ workflowId: string }> {
+  const references = options.imageUrls.slice(0, 9);
+  if (!references.length) throw new Error("Prism needs at least one product or character reference image.");
+  const dimensions = prismDimensions(options.aspectRatio);
+  const payload = await sogniRequest("/v1/creative-agent/workflows", {
+    method: "POST",
+    headers: { "Idempotency-Key": `ugc-film-${options.adId}-scene-${options.sceneIndex}` },
+    body: JSON.stringify({
+      input: {
+        title: `UGC long film ${options.adId} · scene ${options.sceneIndex + 1}`,
+        steps: [{
+          id: "clip",
+          toolName: "generate_video",
+          arguments: {
+            prompt: options.prompt.slice(0, 7000),
+            modelId: PRISM_MODEL_ID,
+            duration: options.duration,
+            referenceImageIndices: references.map((_, index) => -(index + 1)),
+            ...dimensions,
+            generateAudio: true,
+          },
+        }],
+      },
+      media_references: references.map(url => ({ kind: "image", url })),
+      billing_mode: "auto",
+      token_type: "auto",
+      app_source: "ugc-ads-studio",
+      confirm_cost: true,
+    }),
+  });
+  const workflowId = payload?.data?.workflow?.workflowId;
+  if (typeof workflowId !== "string" || !workflowId) throw new Error("Sogni did not return a Prism job. No plan credit was charged.");
+  return { workflowId };
+}
+
+export async function checkPrismClip(workflowId: string): Promise<
+  { state: "running"; status: string } | { state: "done"; videoUrl: string } | { state: "failed"; error: string }
+> {
+  const payload = await sogniRequest(`/v1/creative-agent/workflows/${encodeURIComponent(workflowId)}`);
+  const workflow = payload?.data?.workflow || payload?.workflow;
+  const status = String(workflow?.status || "queued").toLowerCase();
+  if (["completed", "partial_failure"].includes(status)) {
+    const steps = Array.isArray(workflow?.steps) ? workflow.steps : [];
+    const artifacts = steps.flatMap((step: { artifacts?: unknown[] }) => Array.isArray(step?.artifacts) ? step.artifacts : []);
+    const artifact = artifacts.find((item: { url?: unknown; type?: string; kind?: string }) => typeof item?.url === "string" && (!item.type && !item.kind || /video|mp4/i.test(`${item.type || ""} ${item.kind || ""}`)) || typeof item?.url === "string" && /\.mp4(?:\?|$)/i.test(item.url));
+    const url = artifact?.url;
+    if (typeof url === "string" && url) return { state: "done", videoUrl: url };
+    if (status === "partial_failure") return { state: "failed", error: "Prism finished without a usable scene video. Resume to retry this scene." };
+  }
+  if (status === "completed") return { state: "failed", error: "Prism completed without a video file. Resume to retry this scene." };
+  if (["failed", "cancelled", "canceled", "partial_failure"].includes(status)) {
+    const waiting = workflow?.waitingReason ? ` (${workflow.waitingReason})` : "";
+    return { state: "failed", error: `Prism could not finish this scene${waiting}. Resume to retry; other completed scenes are preserved.` };
+  }
+  if (status === "waiting_for_user") return { state: "failed", error: `Sogni paused this scene (${workflow?.waitingReason || "action required"}). Review the Sogni account, then resume.` };
+  return { state: "running", status };
+}
+
+export async function cancelPrismClip(workflowId: string): Promise<void> {
+  try {
+    await sogniRequest(`/v1/creative-agent/workflows/${encodeURIComponent(workflowId)}/cancel`, { method: "POST", body: "{}" });
+  } catch (error) {
+    console.error("Could not cancel an uncharged Prism job", error instanceof Error ? error.message : "unknown");
+  }
+}

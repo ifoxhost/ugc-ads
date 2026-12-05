@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, useRef, ReactNode } fro
 import { User, Session } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { useSessionTracker } from "@/hooks/useSessionTracker";
+import { isOwnerEmail } from "@/components/ugc/owner-access";
 
 export type UserRole = "admin" | "user" | null;
 
@@ -73,6 +74,15 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (!isMounted) return;
       
+      if (session?.user && !isOwnerEmail(session.user.email)) {
+        setSession(null);
+        setUser(null);
+        setRole(null);
+        setLoading(false);
+        setTimeout(() => void supabase.auth.signOut({ scope: "local" }), 0);
+        return;
+      }
+
       setSession(session);
       setUser(session?.user ?? null);
       setLoading(false);
@@ -114,10 +124,15 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         
         if (!isMounted) return;
         
-        if (session) {
+        if (session && isOwnerEmail(session.user.email)) {
           setSession(session);
           setUser(session.user);
           await fetchUserRole(session.user.id);
+        } else if (session) {
+          setSession(null);
+          setUser(null);
+          setRole(null);
+          await supabase.auth.signOut({ scope: "local" });
         }
         
         setLoading(false);

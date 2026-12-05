@@ -6,14 +6,19 @@ import { createResponsesCall } from "../_shared/ugc-responses.ts";
 import { generateFluxImage, synthesizeVoice, submitTalkingVideo, checkTalkingVideo, falKey } from "../_shared/fal-ugc.ts";
 import { validateCharacterPaths, characterDirection } from "../_shared/ugc-characters.ts";
 import { buildMotionEdit, checkMotionRender, MOTION_CREDIT_COST, motionCaptions, motionShotDirections, submitMotionRender, validateMotionScript } from "../_shared/motion-ad.ts";
+import { createFilmPlanShell, filmCreditCost, PRISM_MODEL_ID } from "../_shared/long-film.ts";
+import { sogniConfigured } from "../_shared/sogni-prism.ts";
+import { advanceFilm, filmStartValidation, initializeFilm, resumeFilm } from "../_shared/film-runner.ts";
+import { streamResponse } from "npm:@lovable.dev/ai-gateway@0.1.21";
+import type {} from "../_shared/ai-gateway/models.d.ts";
 const Script = z.object({ angle: z.string(), hook: z.string(), body: z.string(), cta: z.string(), caption: z.string() });
-const Draft = z.object({ productName:z.string().trim().min(1).max(200), productUrl:z.string().max(1000).default(""), audience:z.string().max(1000), benefit:z.string().min(1).max(2000), offer:z.string().max(500), cta:z.string().max(300), productImages:z.array(z.string().url().refine(v=>v.startsWith("https://"))).min(1).max(6), scripts:z.array(Script).max(3), hooks:z.array(z.string()).max(5), selectedScript:z.number().int().min(0).max(2), demographics:z.object({gender:z.string(),bodyBuild:z.string(),ageRange:z.string(),ethnicity:z.array(z.string()).max(8)}), setting:z.string().max(200), tone:z.string().max(100), framework:z.string().max(100), aspectRatio:z.enum(["9:16","1:1","16:9","4:5"]), mediaType:z.enum(["image","video","motion"]), imageStyle:z.string().max(100), imageEngine:z.enum(["gemini","flux"]).default("gemini"), customDirection:z.string().max(2000), motionDuration:z.union([z.literal(15),z.literal(30)]).default(30), motionVoiceover:z.boolean().default(true), characterId:z.string().uuid().nullable().optional() });
+const Draft = z.object({ productName:z.string().trim().min(1).max(200), productUrl:z.string().max(1000).default(""), audience:z.string().max(1000), benefit:z.string().min(1).max(2000), offer:z.string().max(500), cta:z.string().max(300), productImages:z.array(z.string().url().refine(v=>v.startsWith("https://"))).min(1).max(6), scripts:z.array(Script).max(3), hooks:z.array(z.string()).max(5), selectedScript:z.number().int().min(0).max(2), demographics:z.object({gender:z.string(),bodyBuild:z.string(),ageRange:z.string(),ethnicity:z.array(z.string()).max(8)}), setting:z.string().max(200), tone:z.string().max(100), framework:z.string().max(100), aspectRatio:z.enum(["9:16","1:1","16:9","4:5"]), mediaType:z.enum(["image","video","motion","film"]), imageStyle:z.string().max(100), imageEngine:z.enum(["gemini","flux"]).default("gemini"), customDirection:z.string().max(2000), motionDuration:z.union([z.literal(15),z.literal(30)]).default(30), motionVoiceover:z.boolean().default(true), filmDuration:z.union([z.literal(60),z.literal(180),z.literal(300),z.literal(600)]).default(60), filmScenes:z.array(z.object({prompt:z.string().min(1).max(7000),duration:z.number().int().min(5).max(15)})).max(40).default([]), activeFilmId:z.string().uuid().nullable().optional(), characterId:z.string().uuid().nullable().optional() });
 const CharacterInput = z.discriminatedUnion("action", [
  z.object({action:z.literal("characters-list")}),
  z.object({action:z.literal("character-save"),id:z.string().uuid().optional(),name:z.string().trim().min(1).max(100),imagePaths:z.array(z.string().min(1).max(300)).min(1).max(3)}),
  z.object({action:z.literal("character-delete"),id:z.string().uuid()})
 ]);
-const Input=z.object({ action:z.enum(["scripts","image","video","motion"]), draft:Draft });
+const Input=z.object({ action:z.enum(["scripts","image","video","motion","film-plan","film"]), draft:Draft });
 function json(body:unknown,status=200){return new Response(JSON.stringify(body),{status,headers:{...corsHeaders,"Content-Type":"application/json"}});}
 Deno.serve(async req=>{
  if(req.method==="OPTIONS") return new Response("ok",{headers:corsHeaders});
@@ -22,6 +27,8 @@ Deno.serve(async req=>{
  try {
   const token=req.headers.get("Authorization")?.replace(/^Bearer /i,""); if(!token) return json({error:"Sign in to continue."},401);
   const {data:{user}}=await sb.auth.getUser(token); if(!user) return json({error:"Sign in to continue."},401);
+  const ownerEmail=(Deno.env.get("OWNER_LOGIN_EMAIL")||"").trim().toLowerCase();
+  if(!ownerEmail||user.email?.trim().toLowerCase()!==ownerEmail) return json({error:"This studio is private to the account owner."},403);
   const body=await req.json();
   if (["characters-list","character-save","character-delete"].includes(body?.action)) {
    const input=CharacterInput.safeParse(body);
@@ -61,11 +68,19 @@ Deno.serve(async req=>{
    }
    return json({deleted:true});
   }
+  if(body?.action==="film-resume"){
+   const id=z.string().uuid().safeParse(body.adId); if(!id.success) return json({error:"Missing film."},400);
+   try { return json(await resumeFilm(sb,user.id,id.data)); } catch(error){ return json({error:error instanceof Error?error.message:"Could not resume the film."},500); }
+  }
   if(body?.action==="video-status"){
    const id=z.string().uuid().safeParse(body.adId); if(!id.success) return json({error:"Missing ad."},400);
    const {data:row}=await sb.from("generated_ads").select("id,user_id,status,ad_copy,generated_video_url").eq("id",id.data).maybeSingle();
    if(!row||row.user_id!==user.id) return json({error:"Ad not found."},404);
    const copy=(row.ad_copy||{}) as Record<string,any>;
+   if(copy.film?.model===PRISM_MODEL_ID){
+    if(row.status!=="processing") return json({adId:row.id,status:row.status,videoUrl:row.generated_video_url,error:copy.error||null});
+    try { return json(await advanceFilm(sb,user.id,row.id)); } catch(error){ const message=error instanceof Error?error.message:"Film progress could not be updated."; await sb.from("generated_ads").update({status:"failed",ad_copy:{...copy,error:message,pipelineStage:"failed",film:{...copy.film,state:"failed",error:message}}}).eq("id",row.id); return json({adId:row.id,status:"failed",error:message}); }
+   }
    const isMotion=Boolean(copy.motion?.renderId);
    if(row.status!=="processing"||(!isMotion&&!copy.fal?.statusUrl)) return json({adId:row.id,status:row.status,videoUrl:row.generated_video_url});
    let r;
@@ -90,8 +105,10 @@ Deno.serve(async req=>{
   const {data:subscription}=await sb.from("subscriptions").select("credits,credits_used,renew_date,status").eq("user_id",user.id).eq("status","active").maybeSingle();
   if(!admin && (!subscription || new Date(subscription.renew_date)<=new Date() || subscription.credits<=subscription.credits_used)) return json({error:"An active plan with available credits is required.",code:"NO_SUBSCRIPTION"},402);
   if((action==="video"||action==="motion")&&!falKey()) return json({error:action==="motion"?"Product Motion needs FLUX and is not configured yet. Your draft is preserved; no credit was charged.":"Video generation is not configured yet. Your draft is preserved; no credit was charged.",code:"UGC_VIDEO_UNAVAILABLE"},503);
+  if(action==="film"&&!sogniConfigured()) return json({error:"MiniMax H3 Prism needs the connected Sogni account. No plan credit was charged.",code:"PRISM_UNAVAILABLE"},503);
+  if(action==="film"&&!Deno.env.get("SHOTSTACK_API_KEY")) return json({error:"Long-film assembly is not configured yet. No plan credit was charged.",code:"FILM_ASSEMBLY_UNAVAILABLE"},503);
   const motionKey=Deno.env.get("SHOTSTACK_API_KEY"); if(action==="motion"&&!motionKey) return json({error:"Product Motion rendering is not configured yet. Your draft is preserved; no credit was charged.",code:"MOTION_RENDER_UNAVAILABLE"},503);
-  const key=Deno.env.get("LOVABLE_API_KEY"); if(action!=="motion"&&!key) return json({error:"AI generation is not configured."},503);
+  const key=Deno.env.get("LOVABLE_API_KEY"); if(!["motion","film"].includes(action)&&!key) return json({error:"AI generation is not configured."},503);
   if(action==="scripts") {
    if(!key) return json({error:"AI generation is not configured."},503);
    const {result}=createResponsesCall(req,{baseURL:"https://ai.gateway.lovable.dev/v1",apiKey:key,model:"openai/gpt-6-astra"},[{role:"user",content:JSON.stringify({product:draft.productName,audience:draft.audience,benefit:draft.benefit,offer:draft.offer,cta:draft.cta,framework:draft.framework})}],"Write exactly three distinct concise UGC ad scripts and exactly five alternative short hooks. Use only supplied facts. Never invent discounts, customer testimonials, certifications or performance claims. Scripts use hook, body, cta, caption, angle. Hooks should be short enough to speak in about three seconds.");
@@ -102,6 +119,28 @@ Deno.serve(async req=>{
    return json(output.data);
   }
   const script=draft.scripts[draft.selectedScript]; if(!script) return json({error:"Choose a script before generating."},400);
+  if(action==="film-plan"){
+   const shell=createFilmPlanShell(draft.filmDuration);
+   const brief=JSON.stringify({product:draft.productName,audience:draft.audience,benefit:draft.benefit,offer:draft.offer,script,setting:draft.setting,tone:draft.tone,customDirection:draft.customDirection,aspectRatio:draft.aspectRatio,sceneCount:shell.length});
+   const stream=await streamResponse({
+    model:"openai/gpt-6.1-sol",
+    instructions:"Create a continuous cinematic product film scene plan. Each prompt is a standalone 15-second MiniMax H3 Reference-to-Video direction with subject, setting, camera, action, lighting, and natural sound or dialogue. Preserve the exact product and supplied character identity across scenes, vary shots, build a coherent beginning-middle-end arc, and never invent claims, testimonials, discounts, certifications, or transformations. Do not request text overlays or subtitles.",
+    input:[{role:"user",content:[{type:"input_text",text:`Return a JSON film plan with exactly ${shell.length} scenes from this brief: ${brief}`}]}],
+    text:{format:{type:"json_schema",name:"long_film_plan",strict:true,schema:{
+     type:"object",
+     properties:{scenes:{type:"array",minItems:shell.length,maxItems:shell.length,items:{type:"object",properties:{prompt:{type:"string"}},required:["prompt"],additionalProperties:false}}},
+     required:["scenes"],additionalProperties:false
+    }}}
+   });
+   let text=""; for await(const event of stream){if(event.type==="response.output_text.delta") text+=event.delta;}
+   const output=z.object({scenes:z.array(z.object({prompt:z.string().trim().min(1).max(7000)})).length(shell.length)}).safeParse(JSON.parse(text));
+   if(!output.success) return json({error:`AI did not return the required ${shell.length} film scenes. Try planning again.`},502);
+   return json({scenes:output.data.scenes.map((scene,index)=>({...scene,duration:shell[index].duration})),durationSec:draft.filmDuration,creditCost:filmCreditCost(draft.filmDuration)});
+  }
+  if(action==="film"){
+   const invalid=filmStartValidation(draft); if(invalid) return json({error:invalid},400);
+   if(!admin&&subscription&&subscription.credits-subscription.credits_used<filmCreditCost(draft.filmDuration)) return json({error:`This ${draft.filmDuration/60}-minute film needs ${filmCreditCost(draft.filmDuration)} available plan credits. No credits were charged.`,code:"NO_SUBSCRIPTION"},402);
+  }
   if(action==="motion"){const invalid=validateMotionScript(script); if(invalid) return json({error:invalid},400);}
   let characterUrls:string[]=[];
   if(draft.characterId){
@@ -113,8 +152,12 @@ Deno.serve(async req=>{
    characterUrls=images.flatMap(image=>image.signedUrl?[image.signedUrl]:[]);
    draft.characterSnapshot={id:character.id,name:character.name,imagePaths:character.image_paths};
   }
-  const {data:ad,error:insertError}=await sb.from("generated_ads").insert({user_id:user.id,email:user.email||"",product_image_url:draft.productImages[0],style_template:action==="video"?"ugc-video":action==="motion"?"ugc-motion":"ugc-image",aspect_ratio:draft.aspectRatio,status:"processing",ad_copy:{draft,productName:draft.productName,framework:draft.framework,headline:script.hook,cta:script.cta,caption:script.caption,pipelineStage:action==="video"?"creating creator shot":action==="motion"?"preparing three FLUX shots":"generating image"},prompt_used:`UGC creative: ${draft.productName}`}).select("id").single();
+  const {data:ad,error:insertError}=await sb.from("generated_ads").insert({user_id:user.id,email:user.email||"",product_image_url:draft.productImages[0],style_template:action==="video"?"ugc-video":action==="motion"?"ugc-motion":action==="film"?"prism-long-film":"ugc-image",aspect_ratio:draft.aspectRatio,status:"processing",ad_copy:{draft,productName:draft.productName,framework:draft.framework,headline:script.hook,cta:script.cta,caption:script.caption,pipelineStage:action==="video"?"creating creator shot":action==="motion"?"preparing three FLUX shots":action==="film"?"queuing the first Prism scene":"generating image",...(action==="film"?{film:{provider:"sogni",model:PRISM_MODEL_ID,state:"queued",durationSec:draft.filmDuration,sceneCount:draft.filmScenes.length,creditCost:filmCreditCost(draft.filmDuration),nativeAudio:true}}:{})},prompt_used:action==="film"?`MiniMax H3 Prism long film: ${draft.productName}`:`UGC creative: ${draft.productName}`}).select("id").single();
   if(insertError||!ad) throw new Error("Could not save your ad job."); adId=ad.id;
+  if(action==="film"){
+   await initializeFilm(sb,user.id,ad.id,draft);
+   return json(await advanceFilm(sb,user.id,ad.id));
+  }
   const prompt=action==="video"?`Photorealistic vertical selfie-style UGC frame of one creator facing the camera, mouth closed, face clearly visible and centered, holding the exact product from the reference images near their chest. Product: ${draft.productName}. Creator appearance: ${JSON.stringify(draft.demographics)}. Setting: ${draft.setting}. Tone: ${draft.tone}. Natural lighting, no text overlays, aspect ratio ${draft.aspectRatio}.`:`Create a realistic product-focused UGC advertising photo. Preserve the exact product, packaging, color and brand from these reference images. Product: ${draft.productName}. Known benefit: ${draft.benefit}. Style: ${draft.imageStyle}. Framework: ${draft.framework}. Setting: ${draft.setting}. Creator appearance: ${JSON.stringify(draft.demographics)}. Tone: ${draft.tone}. Direction: ${draft.customDirection}. Aspect ratio ${draft.aspectRatio}. No invented testimonials, text overlays or medical transformations.`;
   const identity=draft.characterSnapshot?characterDirection(draft.characterSnapshot.name,draft.productImages.length,characterUrls.length):"";
   if(action==="motion"){
