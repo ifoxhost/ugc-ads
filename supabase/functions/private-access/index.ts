@@ -21,7 +21,6 @@ Deno.serve(async req => {
 
   let banned = 0;
   let alreadyBanned = 0;
-  let revoked = 0;
   const failures: string[] = [];
   let page = 1;
   while (true) {
@@ -42,16 +41,12 @@ Deno.serve(async req => {
           }
           banned++;
         }
-        const response = await fetch(`${url}/auth/v1/admin/users/${encodeURIComponent(account.id)}/logout`, {
-          method: "POST",
-          headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` },
-        });
-        if (response.ok) revoked++;
-        else console.error("Could not revoke account sessions", account.id, response.status);
+        // Bans block new sign-ins and refresh-token exchanges. Existing browser
+        // sessions are also rejected by the app's owner-only auth guard.
       }));
     }
     if (users.length < 200) break;
     page++;
   }
-  return json({ success: failures.length === 0, banned, alreadyBanned, revoked, failedCount: failures.length });
+  return json({ success: failures.length === 0, banned, alreadyBanned, failedCount: failures.length });
 });

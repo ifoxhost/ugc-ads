@@ -166,17 +166,20 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
       imageUrls: referenceImages,
       aspectRatio: String(draft.aspectRatio || ad.aspect_ratio || "16:9"),
     });
+    const renderingState = { ...state, status: "rendering", workflowId: job.workflowId, error: null };
+    const { error: renderingSaveError } = await sb.from("video_scenes").update({ prompt: renderingState, error_message: null }).eq("id", next.id);
+    if (renderingSaveError) throw new Error("The Prism job was accepted but could not be recorded. Resume uses the same idempotent job before charging again.");
     if (!admin) {
       const { data: charged, error: creditError } = await sb.rpc("consume_credit", { _user_id: userId, _amount: 1 });
       if (creditError || charged !== true) {
         await cancelPrismClip(job.workflowId);
         const error = "No plan credits remain. The new Prism clip was cancelled and completed scenes are preserved.";
+        const failedState = { ...renderingState, status: "failed", error };
+        await sb.from("video_scenes").update({ prompt: failedState, error_message: error }).eq("id", next.id);
         await saveAd(sb, adId, { ...copy, film: { ...film, state: "failed", error }, pipelineStage: "failed", error }, { status: "failed" });
-        return { adId, status: "failed", error, scenes: publicScenes(scenes) };
+        return { adId, status: "failed", error, scenes: publicScenes(scenes.map(scene => scene.id === next.id ? { ...scene, prompt: failedState } : scene)) };
       }
     }
-    const renderingState = { ...state, status: "rendering", workflowId: job.workflowId, error: null };
-    await sb.from("video_scenes").update({ prompt: renderingState, error_message: null }).eq("id", next.id);
     const stage = `Prism accepted scene ${next.index + 1} of ${total} · 1 plan credit used`;
     await saveAd(sb, adId, { ...copy, film: { ...film, state: "rendering" }, pipelineStage: stage }, { status: "processing" });
     const refreshed = scenes.map(scene => scene.id === next.id ? { ...scene, prompt: renderingState } : scene);
