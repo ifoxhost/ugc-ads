@@ -1,5 +1,6 @@
 # UGC Ads Studio
-- [ ] Replace Shotstack film joining with FFmpeg on Google Cloud Run, preserve stored clips/native audio and resume behavior, and verify a joined MP4; waiting for Google Cloud connection and approval of the named deployment resources.
+- [x] Replace Shotstack film joining with browser FFmpeg (Google Cloud cancelled at the owner's request); add join/download/save controls in Create, Pipeline and Library, preserve saved clips and native audio, and deploy owner-scoped upload/completion actions. 68 tests passed; real browser FFmpeg joined the four stored clips into a playable 60.37s H.264/AAC MP4 with no browser errors.
+- [ ] Verify signed-in browser joining and Save to Library: awaiting permission to use the owner's studio account; real joining/playback is verified without changing Library records.
 - [x] Add identity-preserving Seedream reference conditioning and uploaded/generated photo imports into new or existing private reusable characters; deployed and 45 rule tests passed.
 - [ ] Verify the new reference import/save/reuse flow while signed in: blocked because permission to create a test session was declined.
 - [x] Fix screenplay/film-plan JSON crashes with refusal-aware stream handling and safe errors; 9 tests passed and a real owner-session screenplay returned HTTP 200 and appeared in the wizard.
@@ -13,7 +14,7 @@
 - [x] Disable registration and restrict sign-in to admin@songdoe.com without exposing owner credentials.
 - [x] Add long films up to 10 minutes using MiniMax H3 Prism reference-to-video clips, native audio, scene progress, and final assembly.
 - [x] Verify owner-only entry, film timing/credit rules, provider configuration, real AI planning, and the signed-in studio flow.
-- [ ] Complete the approved one-minute Prism test film and final MP4 playback check: all four Prism clips are rendered and saved; final assembly is blocked by the Shotstack renderer's empty credit balance (HTTP 402 INSUFFICIENT_CREDITS). Top up Shotstack, then resume the film.
+- [ ] Save the approved one-minute Prism test film to Library: all four clips now join and play through browser FFmpeg without Shotstack; awaiting owner-account permission to exercise the upload/save flow.
 - [x] Fix film resume replaying a dead Sogni job: each attempt gets its own idempotency key while a crash-before-save retry still reuses one; 4 new tests passed and scene 2 started on a fresh job.
 - [x] Add private reusable characters with 1–3 reference photos, selection, and generation conditioning.
 - [x] Verify character limits, signed-in save/reuse/edit/delete, and generation reference delivery with a completed image ad.

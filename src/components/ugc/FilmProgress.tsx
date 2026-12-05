@@ -2,8 +2,11 @@ import { Check, Clapperboard, Loader2, RotateCcw, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { FilmSceneStatus } from "./studio-types";
+import BrowserFilmAssembler from "./BrowserFilmAssembler";
 
-export default function FilmProgress({ status, stage, scenes, error, busy, onResume }: {
+export default function FilmProgress({ status, stage, scenes, error, busy, onResume, adId, onSaved }: {
+  adId: string;
+  onSaved: () => Promise<void>;
   status: string;
   stage?: string;
   scenes: FilmSceneStatus[];
@@ -22,7 +25,7 @@ export default function FilmProgress({ status, stage, scenes, error, busy, onRes
       <span className="mt-0.5 shrink-0">{scene.status === "done" ? <Check className="h-4 w-4 text-primary" /> : scene.status === "failed" ? <X className="h-4 w-4 text-destructive" /> : <Loader2 className={`h-4 w-4 text-muted-foreground ${scene.status === "rendering" ? "animate-spin" : ""}`} />}</span>
       <div className="min-w-0"><p className="text-xs font-medium">Scene {scene.index + 1} · {scene.duration}s</p><p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{scene.prompt}</p>{scene.videoUrl && <a href={scene.videoUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs text-primary hover:underline">Open saved clip</a>}{scene.error && <p className="mt-1 text-xs text-destructive">{scene.error}</p>}</div>
     </div>)}</div>}
-    {status === "failed" && <Button variant="outline" disabled={busy} onClick={onResume}><RotateCcw className="mr-2 h-4 w-4" />{busy ? "Resuming…" : "Retry & resume film"}</Button>}
+    {scenes.length > 0 && done === scenes.length && status !== "completed" ? <BrowserFilmAssembler adId={adId} onSaved={onSaved}/> : status === "failed" && <Button variant="outline" disabled={busy} onClick={onResume}><RotateCcw className="mr-2 h-4 w-4" />{busy ? "Resuming…" : "Retry & resume film"}</Button>}
     {status === "processing" && <p className="text-xs text-muted-foreground">You can leave and return later. Use Retry & resume if the film is paused; completed clips are never regenerated.</p>}
   </div>;
 }

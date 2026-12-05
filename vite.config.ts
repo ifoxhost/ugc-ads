@@ -6,6 +6,7 @@ import { componentTagger } from "lovable-tagger";
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
   define: { "import.meta.env.VITE_LOCAL_MOCK": JSON.stringify("false") },
+  optimizeDeps: { exclude: ["@ffmpeg/ffmpeg", "@ffmpeg/core"] },
   server: {
     host: "::",
     port: 8080,

@@ -1,6 +1,5 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { checkMotionRender } from "./motion-ad.ts";
-import { buildFilmEdit, filmCreditCost, PRISM_CLIP_SECONDS, PRISM_MODEL_ID, submitFilmAssembly, validateFilmPlan } from "./long-film.ts";
+import { filmCreditCost, PRISM_CLIP_SECONDS, PRISM_MODEL_ID, validateFilmPlan } from "./long-film.ts";
 import { cancelPrismClip, checkPrismClip, submitPrismClip } from "./sogni-prism.ts";
 
 interface FilmSceneState {
@@ -66,24 +65,6 @@ export async function downloadVideo(url: string, label: string, attempts = 3, de
   throw new Error(`${label} could not be downloaded (${lastError}).`);
 }
 
-async function saveFinalFilm(sb: SupabaseClient, userId: string, ad: { id: string }, copy: Record<string, unknown>, videoUrl: string, duration: number) {
-  const bytes = await downloadVideo(videoUrl, "The assembled film");
-  const path = `${userId}/film-${ad.id}-final.mp4`;
-  const { error: uploadError } = await sb.storage.from("ugc-generated").upload(path, bytes, { contentType: "video/mp4", upsert: true });
-  if (uploadError) throw new Error("The assembled film could not be saved. Resume to retry.");
-  const publicUrl = sb.storage.from("ugc-generated").getPublicUrl(path).data.publicUrl;
-  const film = { ...((copy.film || {}) as Record<string, unknown>), state: "done", completedVideoUrl: publicUrl };
-  await saveAd(sb, ad.id, { ...copy, film, pipelineStage: "done", error: null }, {
-    status: "completed",
-    generated_video_url: publicUrl,
-    video_duration: Math.round(duration),
-    video_progress: 100,
-    completed_at: new Date().toISOString(),
-  });
-  await sb.from("notifications").insert({ user_id: userId, type: "ad_completed", title: "Your long film is ready", body: String(copy.productName || "MiniMax H3 Prism film"), url: `/library?ad=${ad.id}` });
-  return publicUrl;
-}
-
 export async function initializeFilm(sb: SupabaseClient, userId: string, adId: string, draft: { filmScenes: { prompt: string; duration: number }[] }) {
   const rows = draft.filmScenes.map((scene, index) => ({
     ad_id: adId,
@@ -102,34 +83,7 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
   const { ad, scenes } = await loadFilm(sb, userId, adId);
   const copy = (ad.ad_copy || {}) as Record<string, any>;
   const film = (copy.film || {}) as Record<string, any>;
-  const shotstackKey = Deno.env.get("SHOTSTACK_API_KEY");
   const total = scenes.length;
-
-  if (film.renderId) {
-    if (!shotstackKey) throw new Error("Final film assembly is not configured. Completed Prism clips are preserved.");
-    let result;
-    try {
-      result = await checkMotionRender(shotstackKey, String(film.renderId), Number(film.durationSec || 60));
-    } catch (error) {
-      const message = error instanceof Error && error.message ? error.message : "The film assembler could not be reached.";
-      throw new Error(`The film assembler could not be reached: ${message} Completed Prism clips are preserved; resume to retry.`);
-    }
-    if (result.state === "running") return { adId, status: "processing", stage: "Assembling the final film", scenes: publicScenes(scenes) };
-    if (result.state === "failed") {
-      const error = "Final film assembly failed. Completed Prism clips are preserved; resume to retry assembly.";
-      await saveAd(sb, adId, { ...copy, film: { ...film, state: "failed", renderId: null, error }, pipelineStage: "failed", error }, { status: "failed" });
-      return { adId, status: "failed", error, scenes: publicScenes(scenes) };
-    }
-    let finalUrl: string;
-    try {
-      finalUrl = await saveFinalFilm(sb, userId, ad, copy, result.videoUrl, result.duration || Number(film.durationSec || 60));
-    } catch (downloadError) {
-      const message = downloadError instanceof Error ? downloadError.message : "The assembled film could not be downloaded.";
-      await saveAd(sb, adId, { ...copy, film: { ...film, state: "failed", renderId: null, error: message }, pipelineStage: "failed", error: message }, { status: "failed" });
-      return { adId, status: "failed", error: `${message} Resume to re-assemble the film.`, scenes: publicScenes(scenes) };
-    }
-    return { adId, status: "completed", videoUrl: finalUrl, scenes: publicScenes(scenes) };
-  }
 
   const active = scenes.find(scene => sceneState(scene).status === "rendering" && sceneState(scene).workflowId);
   if (active) {
@@ -224,12 +178,10 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
     if (state.status !== "done" || !state.videoUrl) throw new Error("Every scene must finish before final assembly.");
     return { videoUrl: state.videoUrl, duration: Number(state.duration || PRISM_CLIP_SECONDS), prompt: String(state.text || state.prompt || "") };
   });
-  if (!shotstackKey) throw new Error("Final film assembly is not configured. Completed Prism clips are preserved.");
-  const edit = buildFilmEdit(clips, String(ad.aspect_ratio || "16:9"));
-  const job = await submitFilmAssembly(shotstackKey, edit);
-  const nextFilm = { ...film, state: "assembling", renderId: job.renderId, error: null };
-  await saveAd(sb, adId, { ...copy, film: nextFilm, pipelineStage: "Assembling all Prism scenes with native audio", error: null }, { status: "processing", video_progress: 95 });
-  return { adId, status: "processing", stage: "Assembling the final film", scenes: publicScenes(scenes) };
+  if (!clips.length) throw new Error("This film has no saved clips to join.");
+  const stage = "Clips ready · Join in browser";
+  await saveAd(sb, adId, { ...copy, film: { ...film, assemblyProvider: "browser-ffmpeg", state: "awaiting_assembly", renderId: null, error: null }, pipelineStage: stage, error: null }, { status: "processing", video_progress: 95 });
+  return { adId, status: "awaiting_assembly", stage, scenes: publicScenes(scenes) };
 }
 
 export async function resumeFilm(sb: SupabaseClient, userId: string, adId: string) {

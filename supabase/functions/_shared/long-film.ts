@@ -1,5 +1,3 @@
-import { submitMotionRender } from "./motion-ad.ts";
-
 export const PRISM_MODEL_ID = "minimax-h3-prism-int8_r2v";
 export const PRISM_CLIP_SECONDS = 15;
 export const FILM_MAX_SECONDS = 600;
@@ -70,11 +68,3 @@ export function buildFilmEdit(clips: FilmClip[], aspectRatio: string) {
   };
 }
 
-export async function submitFilmAssembly(apiKey: string, edit: unknown): Promise<{ renderId: string }> {
-  try {
-    return await submitMotionRender(apiKey, edit);
-  } catch (error) {
-    const message = error instanceof Error && error.message ? error.message : "The motion renderer could not start the final assembly.";
-    throw new Error(`The completed Prism clips are saved, but final film assembly could not start: ${message} Resume the film to retry assembly.`);
-  }
-}

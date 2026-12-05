@@ -15,6 +15,7 @@ import { buildMotionEdit, checkMotionRender, MOTION_CREDIT_COST, motionCaptions,
 import { createFilmPlanShell, filmCreditCost, PRISM_MODEL_ID } from "../_shared/long-film.ts";
 import { sogniConfigured } from "../_shared/sogni-prism.ts";
 import { advanceFilm, filmStartValidation, initializeFilm, resumeFilm } from "../_shared/film-runner.ts";
+import { prepareBrowserFilm, beginBrowserFilmUpload, completeBrowserFilm } from "../_shared/browser-film.ts";
 import type {} from "../_shared/ai-gateway/models.d.ts";
 const Script = z.object({ angle: z.string(), hook: z.string(), body: z.string(), cta: z.string(), caption: z.string() });
 const Cinema=z.object({title:z.string().trim().max(200),synopsis:z.string().trim().max(2000),genre:z.string().max(100),screenplay:z.string().max(20000),location:z.string().max(200),camera:z.string().max(200),lighting:z.string().max(200),subject:z.string().max(2000)});
@@ -36,6 +37,15 @@ Deno.serve(async req=>{
   const ownerEmail=(Deno.env.get("OWNER_LOGIN_EMAIL")||"").trim().toLowerCase();
   if(!ownerEmail||user.email?.trim().toLowerCase()!==ownerEmail) return json({error:"This studio is private to the account owner."},403);
   const body=await req.json();
+  if (["film-assembly-info", "film-assembly-upload", "film-assembly-complete"].includes(body?.action)) {
+   const input=z.object({action:z.enum(["film-assembly-info","film-assembly-upload","film-assembly-complete"]),adId:z.string().uuid(),path:z.string().max(300).optional()}).safeParse(body);
+   if(!input.success)return json({error:"Choose a saved film project."},400);
+   const {action,adId:id,path}=input.data;
+   if(action==="film-assembly-info")return json(await prepareBrowserFilm(sb,user.id,id));
+   if(action==="film-assembly-upload")return json(await beginBrowserFilmUpload(sb,user.id,id));
+   if(!path)return json({error:"Missing uploaded MP4."},400);
+   return json(await completeBrowserFilm(sb,user.id,id,path));
+  }
   if (["characters-list","character-save","character-delete"].includes(body?.action)) {
    const input=CharacterInput.safeParse(body);
    if(!input.success) return json({error:"Use a character name and one to three reference photos (maximum 3).",details:input.error.flatten()},400);
@@ -123,7 +133,6 @@ Deno.serve(async req=>{
   if(!admin && (!subscription || new Date(subscription.renew_date)<=new Date() || subscription.credits<=subscription.credits_used)) return json({error:"An active plan with available credits is required.",code:"NO_SUBSCRIPTION"},402);
   if((action==="video"||action==="motion")&&!falKey()) return json({error:action==="motion"?"Product Motion needs FLUX and is not configured yet. Your draft is preserved; no credit was charged.":"Video generation is not configured yet. Your draft is preserved; no credit was charged.",code:"UGC_VIDEO_UNAVAILABLE"},503);
   if(action==="film"&&!sogniConfigured()) return json({error:"MiniMax H3 Prism needs the connected Sogni account. No plan credit was charged.",code:"PRISM_UNAVAILABLE"},503);
-  if(action==="film"&&!Deno.env.get("SHOTSTACK_API_KEY")) return json({error:"Long-film assembly is not configured yet. No plan credit was charged.",code:"FILM_ASSEMBLY_UNAVAILABLE"},503);
   const motionKey=Deno.env.get("SHOTSTACK_API_KEY"); if(action==="motion"&&!motionKey) return json({error:"Product Motion rendering is not configured yet. Your draft is preserved; no credit was charged.",code:"MOTION_RENDER_UNAVAILABLE"},503);
   const key=Deno.env.get("LOVABLE_API_KEY"); if(!["motion","film"].includes(action)&&!key) return json({error:"AI generation is not configured."},503);
   if(action==="scripts"&&cinema){
