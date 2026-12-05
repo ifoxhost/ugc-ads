@@ -1,6 +1,7 @@
 import { enforceVisualQuality, NATURAL_REALISM, NATURAL_MOTION } from "../_shared/visual-quality.ts";
 import { parseStructuredOutput, StructuredOutputError } from "../_shared/ugc-structured-output.ts";
 import { generateSogniPlan } from "../_shared/sogni-planning.ts";
+import { screenplayText } from "../_shared/screenplay-text.ts";
 import { STORY_FIDELITY, storyBrief } from "../_shared/story-fidelity.ts";
 import { submitSeedreamImage } from "../_shared/sogni-image.ts";
 import { finishSeedreamJob } from "../_shared/seedream-job.ts";
@@ -140,9 +141,9 @@ Deno.serve(async req=>{
   if(cinema&&draft.characterId&&["scripts","film-plan"].includes(action)){const {data:c}=await sb.from("ugc_characters").select("name,image_paths").eq("id",draft.characterId).eq("user_id",user.id).maybeSingle(); if(c){storyRefs={characterName:c.name,referenceCount:draft.productImages.length+(c.image_paths?.length||0)};}}
   if(action==="scripts"&&cinema){
    const result=await generateSogniPlan(`Write a brand-new ${draft.mediaType==="film"?"screenplay with scene headings, actions and dialogue":"on-camera spoken script with only words the speaker will say"} from the supplied story. Do not turn it into an advertisement, hook/CTA structure or product pitch. ${STORY_FIDELITY} ${NATURAL_REALISM} ${NATURAL_MOTION}`,storyBrief({...draft.cinema!,screenplay:""},storyRefs),{type:"object",properties:{screenplay:{type:"string"}},required:["screenplay"],additionalProperties:false});
-   const output=z.object({screenplay:z.string().trim().min(1).max(20000)}).safeParse(result);
-   if(!output.success)return json({error:"AI did not return a usable screenplay. Your draft is preserved; try a new request when ready.",code:"AI_OUTPUT_INVALID"},502);
-   return json(output.data);
+   const screenplay=screenplayText(result);
+   if(!screenplay){console.error("screenplay unusable",{keys:result&&typeof result==="object"?Object.keys(result):typeof result});return json({error:"AI did not return a usable screenplay. Your draft is preserved; try a new request when ready.",code:"AI_OUTPUT_INVALID"},502);}
+   return json({screenplay});
   }
   if(action==="scripts") {
    if(!key) return json({error:"AI generation is not configured."},503);
