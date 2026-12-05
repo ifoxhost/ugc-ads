@@ -1,2 +1,3 @@
 # Shared function conventions
 - Film planning uses numbered required scene slots and accepts only a complete validated plan; correct completed schema mismatches at most once, never pad scenes or replay provider refusals, to preserve duration and story fidelity.
+- Sogni text handling accepts streamed deltas, terminal message snapshots and ordinary completions; preserve refusals and reject damaged streams, logging format metadata only so valid replies are not lost or private drafts exposed.

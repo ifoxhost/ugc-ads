@@ -32,3 +32,28 @@ test("Sogni refusals and malformed output still fail safely", () => {
   expect(parsePlanningCompletion(collectPlanningStream(raw))).toEqual({screenplay:"Home"});
   expect(() => parsePlanningCompletion(collectPlanningStream('data: {"choices":[{"delta":{"content":"{"}}]}\n'))).toThrow("did not finish");
 });
+test("terminal message-style stream events retain their completed JSON instead of becoming empty", () => {
+  const raw = 'data: {"choices":[{"message":{"content":"{\\"screenplay\\":\\"Home\\"}"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n';
+  expect(parsePlanningCompletion(collectPlanningStream(raw))).toEqual({screenplay:"Home"});
+});
+test("a provider that returns a normal JSON completion despite stream true is accepted", () => {
+  const raw = JSON.stringify({choices:[{message:{content:'{"screenplay":"Home"}'},finish_reason:"stop"}]});
+  expect(parsePlanningCompletion(collectPlanningStream(raw))).toEqual({screenplay:"Home"});
+});
+test("exact inline JSON fences and text content blocks are accepted without extracting prose", () => {
+  expect(parsePlanningCompletion({choices:[{finish_reason:"stop",message:{content:'```json {"screenplay":"Home"}```'}}]})).toEqual({screenplay:"Home"});
+  expect(parsePlanningCompletion({choices:[{finish_reason:"stop",message:{content:[{type:"text",text:'{"screenplay":"Home"}'}]}}]})).toEqual({screenplay:"Home"});
+});
+test("message-style refusal beats completed text and malformed stream events cannot be silently dropped", () => {
+  const refusal='data: {"choices":[{"message":{"content":"{\\"screenplay\\":\\"Home\\"}","refusal":"Declined"},"finish_reason":"stop"}]}\n\n';
+  expect(() => parsePlanningCompletion(collectPlanningStream(refusal))).toThrow("Sogni declined");
+  const malformed='data: not valid JSON\n\ndata: {"choices":[{"delta":{"content":"{\\"screenplay\\":\\"Home\\"}"},"finish_reason":"stop"}]}\n\n';
+  expect(() => parsePlanningCompletion(collectPlanningStream(malformed))).toThrow("did not finish");
+});
+test("refusal content blocks cannot be hidden behind otherwise valid text blocks", () => {
+  expect(() => parsePlanningCompletion({choices:[{finish_reason:"stop",message:{content:[{type:"text",text:'{"screenplay":"Home"}'},{type:"refusal",refusal:"Declined"}]}}]})).toThrow("Sogni declined");
+});
+test("a full final snapshot replaces streamed deltas instead of duplicating the JSON", () => {
+  const raw='data: {"choices":[{"delta":{"content":"{\\"screenplay\\":"}}]}\n\ndata: {"choices":[{"message":{"content":"{\\"screenplay\\":\\"Home\\"}"},"finish_reason":"stop"}]}\n\n';
+  expect(parsePlanningCompletion(collectPlanningStream(raw))).toEqual({screenplay:"Home"});
+});

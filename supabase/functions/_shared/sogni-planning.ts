@@ -24,37 +24,62 @@ export function planningRequest(instructions: string, brief: string, schema: unk
   };
 }
 
-export function parsePlanningCompletion(payload: {
+type PlanningCompletion = {
   choices?: { finish_reason?: string; message?: { content?: unknown; refusal?: unknown } }[];
-}) {
+};
+function contentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map(part => part && typeof part === "object" && (part.type === "text" || part.type === "output_text") && typeof part.text === "string" ? part.text : "").join("");
+}
+function contentRefused(content: unknown): boolean {
+  return Array.isArray(content) && content.some(part => part && typeof part === "object" && part.type === "refusal");
+}
+export function parsePlanningCompletion(payload: PlanningCompletion) {
   const choice = payload?.choices?.[0];
-  if (choice?.message?.refusal || choice?.finish_reason === "content_filter") {
+  if (choice?.message?.refusal || contentRefused(choice?.message?.content) || choice?.finish_reason === "content_filter") {
     throw new StructuredOutputError("Sogni declined this planning request. Your draft is preserved; no plan credit was charged.", 422, "AI_PROVIDER_REFUSAL");
   }
   if (choice?.finish_reason !== "stop") {
     throw new StructuredOutputError("Sogni planning did not finish. Your draft is preserved; try again when ready.", 502, "AI_OUTPUT_INCOMPLETE");
   }
-  const text = typeof choice.message?.content === "string" ? choice.message.content.trim() : "";
+  const text = contentText(choice.message?.content).trim();
   // Sogni can wrap JSON-object responses in a single Markdown fence. Never extract
   // arbitrary JSON from prose or reasoning: accept only an exact outer wrapper.
-  const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/i.exec(text);
-  return parseStructuredOutput(fenced ? fenced[1] : text);
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(text);
+  try { return parseStructuredOutput(fenced ? fenced[1] : text); }
+  catch (error) {
+    // Log only format metadata, never the owner's brief, generated text or keys.
+    console.warn("Sogni planning response rejected", { characters: text.length, fenced: Boolean(fenced), finishReason: choice.finish_reason, code: error instanceof StructuredOutputError ? error.code : "UNKNOWN" });
+    throw error;
+  }
 }
 
 /** Rebuild a chat completion from SSE lines so long plans stream instead of hitting proxy idle timeouts. */
 export function collectPlanningStream(raw: string) {
-  let content = ""; let refusal = ""; let finish_reason: string | undefined;
-  for (const line of raw.split(/\r?\n/)) {
-    const data = line.startsWith("data:") ? line.slice(5).trim() : "";
+  // Some hosted workers return a normal completion despite stream:true.
+  if (raw.trimStart().startsWith("{")) {
+    try { return JSON.parse(raw) as PlanningCompletion; }
+    catch { return { choices: [] }; }
+  }
+  let content = ""; let snapshot = ""; let refusal = ""; let finish_reason: string | undefined; let invalid = false;
+  for (const event of raw.split(/\r?\n\r?\n/)) {
+    const data = event.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("\n");
     if (!data || data === "[DONE]") continue;
     try {
-      const choice = JSON.parse(data)?.choices?.[0];
-      if (typeof choice?.delta?.content === "string") content += choice.delta.content;
-      if (typeof choice?.delta?.refusal === "string") refusal += choice.delta.refusal;
+      const payload = JSON.parse(data);
+      if (payload?.error) { invalid = true; continue; }
+      const choice = payload?.choices?.[0];
+      if (contentRefused(choice?.delta?.content) || contentRefused(choice?.message?.content)) refusal += "Provider declined";
+      content += contentText(choice?.delta?.content);
+      const finalText = contentText(choice?.message?.content);
+      if (finalText) snapshot = finalText;
+      if (choice?.delta?.refusal) refusal += typeof choice.delta.refusal === "string" ? choice.delta.refusal : "Provider declined";
+      if (choice?.message?.refusal) refusal += typeof choice.message.refusal === "string" ? choice.message.refusal : "Provider declined";
       if (choice?.finish_reason) finish_reason = choice.finish_reason;
-    } catch { /* ignore keep-alive or partial lines */ }
+    } catch { invalid = true; }
   }
-  return { choices: [{ finish_reason, message: { content, refusal: refusal || undefined } }] };
+  return { choices: [{ finish_reason: invalid ? undefined : finish_reason, message: { content: snapshot || content, refusal: refusal || undefined } }] };
 }
 
 export async function generateSogniPlan(instructions: string, brief: string, schema: unknown) {
