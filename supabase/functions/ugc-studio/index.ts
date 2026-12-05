@@ -1,6 +1,7 @@
 import { enforceVisualQuality, NATURAL_REALISM, NATURAL_MOTION } from "../_shared/visual-quality.ts";
 import { parseStructuredOutput, StructuredOutputError } from "../_shared/ugc-structured-output.ts";
 import { generateSogniPlan } from "../_shared/sogni-planning.ts";
+import { generateFilmScenePlan } from "../_shared/film-planning.ts";
 import { screenplayText } from "../_shared/screenplay-text.ts";
 import { STORY_FIDELITY, storyBrief } from "../_shared/story-fidelity.ts";
 import { submitSeedreamImage } from "../_shared/sogni-image.ts";
@@ -164,18 +165,11 @@ Deno.serve(async req=>{
   if(action==="film-plan"){
    const shell=createFilmPlanShell(draft.filmDuration);
    const brief=cinema?JSON.stringify({story:JSON.parse(storyBrief(draft.cinema!,storyRefs)),aspectRatio:draft.aspectRatio,sceneCount:shell.length}):JSON.stringify({product:draft.productName,audience:draft.audience,benefit:draft.benefit,offer:draft.offer,script,setting:draft.setting,tone:draft.tone,customDirection:draft.customDirection,aspectRatio:draft.aspectRatio,sceneCount:shell.length});
-   const result=await generateSogniPlan(
+   const scenes=await generateFilmScenePlan(generateSogniPlan,
     `${cinema?`Create a continuous narrative film scene plan from the synopsis and screenplay, not an advertisement. No sales hooks, offers or CTAs. ${STORY_FIDELITY} Restate the main subject's binding appearance in every scene prompt.`:"Create a continuous cinematic product film scene plan."} ${NATURAL_REALISM} ${NATURAL_MOTION} Each prompt is a standalone 15-second MiniMax H3 Reference-to-Video direction with subject, setting, camera, action, lighting, and natural sound or dialogue. Preserve the exact product and supplied character identity across scenes, vary shots, build a coherent beginning-middle-end arc, and never invent claims, testimonials, discounts, certifications, or transformations. Do not request text overlays or subtitles.`,
-    `Return a JSON film plan with exactly ${shell.length} scenes from this brief: ${brief}`,
-    {
-     type:"object",
-     properties:{scenes:{type:"array",minItems:shell.length,maxItems:shell.length,items:{type:"object",properties:{prompt:{type:"string"}},required:["prompt"],additionalProperties:false}}},
-     required:["scenes"],additionalProperties:false
-    }
+    brief, shell.length
    );
-   const output=z.object({scenes:z.array(z.object({prompt:z.string().trim().min(1).max(7000)})).length(shell.length)}).safeParse(result);
-   if(!output.success) return json({error:`AI did not return the required ${shell.length} film scenes. Try planning again.`},502);
-   return json({scenes:output.data.scenes.map((scene,index)=>({...scene,duration:shell[index].duration})),durationSec:draft.filmDuration,creditCost:filmCreditCost(draft.filmDuration)});
+   return json({scenes,durationSec:draft.filmDuration,creditCost:filmCreditCost(draft.filmDuration)});
   }
   if(action==="film"||action==="storyboard-create"){
    const invalid=filmStartValidation(draft); if(invalid) return json({error:invalid},400);

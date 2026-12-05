@@ -1,0 +1,2 @@
+# Shared function conventions
+- Film planning uses numbered required scene slots and accepts only a complete validated plan; correct completed schema mismatches at most once, never pad scenes or replay provider refusals, to preserve duration and story fidelity.
