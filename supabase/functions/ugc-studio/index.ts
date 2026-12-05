@@ -1,6 +1,7 @@
 import { enforceVisualQuality, NATURAL_REALISM, NATURAL_MOTION } from "../_shared/visual-quality.ts";
 import { parseStructuredOutput, StructuredOutputError } from "../_shared/ugc-structured-output.ts";
 import { generateSogniPlan } from "../_shared/sogni-planning.ts";
+import { STORY_FIDELITY, storyBrief } from "../_shared/story-fidelity.ts";
 import { submitSeedreamImage } from "../_shared/sogni-image.ts";
 import { finishSeedreamJob } from "../_shared/seedream-job.ts";
 import { SEEDREAM_MODEL } from "../_shared/seedream-rules.ts";
@@ -135,8 +136,10 @@ Deno.serve(async req=>{
   if(action==="film"&&!sogniConfigured()) return json({error:"MiniMax H3 Prism needs the connected Sogni account. No plan credit was charged.",code:"PRISM_UNAVAILABLE"},503);
   const motionKey=Deno.env.get("SHOTSTACK_API_KEY"); if(action==="motion"&&!motionKey) return json({error:"Product Motion rendering is not configured yet. Your draft is preserved; no credit was charged.",code:"MOTION_RENDER_UNAVAILABLE"},503);
   const key=Deno.env.get("LOVABLE_API_KEY"); if(!["motion","film"].includes(action)&&!key) return json({error:"AI generation is not configured."},503);
+  let storyRefs={characterName:undefined as string|undefined,referenceCount:draft.productImages.length};
+  if(cinema&&draft.characterId&&["scripts","film-plan"].includes(action)){const {data:c}=await sb.from("ugc_characters").select("name,image_paths").eq("id",draft.characterId).eq("user_id",user.id).maybeSingle(); if(c){storyRefs={characterName:c.name,referenceCount:draft.productImages.length+(c.image_paths?.length||0)};}}
   if(action==="scripts"&&cinema){
-   const result=await generateSogniPlan(`Write a natural ${draft.mediaType==="film"?"screenplay with scene headings, actions and dialogue":"on-camera spoken script with only words the speaker will say"} from the supplied story. Do not turn it into an advertisement, hook/CTA structure or product pitch. Preserve supplied character details. ${NATURAL_REALISM} ${NATURAL_MOTION}`,JSON.stringify(draft.cinema),{type:"object",properties:{screenplay:{type:"string"}},required:["screenplay"],additionalProperties:false});
+   const result=await generateSogniPlan(`Write a natural ${draft.mediaType==="film"?"screenplay with scene headings, actions and dialogue":"on-camera spoken script with only words the speaker will say"} from the supplied story. Do not turn it into an advertisement, hook/CTA structure or product pitch. ${STORY_FIDELITY} ${NATURAL_REALISM} ${NATURAL_MOTION}`,storyBrief(draft.cinema!,storyRefs),{type:"object",properties:{screenplay:{type:"string"}},required:["screenplay"],additionalProperties:false});
    const output=z.object({screenplay:z.string().trim().min(1).max(20000)}).safeParse(result);
    if(!output.success)return json({error:"AI did not return a usable screenplay. Your draft is preserved; try a new request when ready.",code:"AI_OUTPUT_INVALID"},502);
    return json(output.data);
@@ -152,9 +155,9 @@ Deno.serve(async req=>{
   const script=draft.scripts[draft.selectedScript]||(action==="reference-image"?{angle:"Reference",hook:"",body:draft.benefit,cta:"",caption:""}:undefined); if(!script) return json({error:"Choose a script before generating."},400);
   if(action==="film-plan"){
    const shell=createFilmPlanShell(draft.filmDuration);
-   const brief=JSON.stringify({cinema:cinema?draft.cinema:undefined,product:draft.productName,audience:draft.audience,benefit:draft.benefit,offer:draft.offer,script,setting:draft.setting,tone:draft.tone,customDirection:draft.customDirection,aspectRatio:draft.aspectRatio,sceneCount:shell.length});
+   const brief=cinema?JSON.stringify({story:JSON.parse(storyBrief(draft.cinema!,storyRefs)),aspectRatio:draft.aspectRatio,sceneCount:shell.length}):JSON.stringify({product:draft.productName,audience:draft.audience,benefit:draft.benefit,offer:draft.offer,script,setting:draft.setting,tone:draft.tone,customDirection:draft.customDirection,aspectRatio:draft.aspectRatio,sceneCount:shell.length});
    const result=await generateSogniPlan(
-    `${cinema?"Create a continuous narrative film scene plan from the synopsis and screenplay, not an advertisement. No sales hooks, offers or CTAs.":"Create a continuous cinematic product film scene plan."} ${NATURAL_REALISM} ${NATURAL_MOTION} Each prompt is a standalone 15-second MiniMax H3 Reference-to-Video direction with subject, setting, camera, action, lighting, and natural sound or dialogue. Preserve the exact product and supplied character identity across scenes, vary shots, build a coherent beginning-middle-end arc, and never invent claims, testimonials, discounts, certifications, or transformations. Do not request text overlays or subtitles.`,
+    `${cinema?`Create a continuous narrative film scene plan from the synopsis and screenplay, not an advertisement. No sales hooks, offers or CTAs. ${STORY_FIDELITY} Restate the main subject's binding appearance in every scene prompt.`:"Create a continuous cinematic product film scene plan."} ${NATURAL_REALISM} ${NATURAL_MOTION} Each prompt is a standalone 15-second MiniMax H3 Reference-to-Video direction with subject, setting, camera, action, lighting, and natural sound or dialogue. Preserve the exact product and supplied character identity across scenes, vary shots, build a coherent beginning-middle-end arc, and never invent claims, testimonials, discounts, certifications, or transformations. Do not request text overlays or subtitles.`,
     `Return a JSON film plan with exactly ${shell.length} scenes from this brief: ${brief}`,
     {
      type:"object",

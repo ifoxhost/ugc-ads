@@ -21,3 +21,4 @@
 - Structured UGC text uses shared refusal-aware parsing before schema validation; consume streams to completion and return safe terminal errors without replaying denied or malformed generations.
 - Cinema screenplay and film-scene planning use the shared authenticated Sogni text adapter with JSON-object responses and completion/schema validation; keep planning independent of render providers and never silently fall back on provider errors.
 - Seedream edit workflows append identity-preservation guidance to all supplied references; character imports copy selected uploaded/generated photos into private owner storage before saving, so reusable characters never depend on public or provider URLs.
+- Story and scene planning send the synopsis, cast description and character/reference info as labelled binding inputs with shared fidelity guidance (_shared/story-fidelity.ts), so drafts cannot drift from the owner's brief.
