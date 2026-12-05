@@ -1,6 +1,6 @@
 # UGC Ads Studio
 - [x] Replace Shotstack film joining with browser FFmpeg (Google Cloud cancelled at the owner's request); add join/download/save controls in Create, Pipeline and Library, preserve saved clips and native audio, and deploy owner-scoped upload/completion actions. 68 tests passed; real browser FFmpeg joined the four stored clips into a playable 60.37s H.264/AAC MP4 with no browser errors.
-- [ ] Verify signed-in browser joining and Save to Library: awaiting permission to use the owner's studio account; real joining/playback is verified without changing Library records.
+- [x] Verify signed-in browser joining and Save to Library: joined the owner's four saved clips through Pipeline controls, saved the MP4, read it back through Library, verified playback at 32s and downloaded the 10,919,139-byte H.264/AAC film; 60.37s duration, desktop/911px/mobile layouts and no browser errors confirmed. Saving refreshes the project and closes the join dialog once the completed film replaces its join button.
 - [x] Add identity-preserving Seedream reference conditioning and uploaded/generated photo imports into new or existing private reusable characters; deployed and 45 rule tests passed.
 - [ ] Verify the new reference import/save/reuse flow while signed in: blocked because permission to create a test session was declined.
 - [x] Fix screenplay/film-plan JSON crashes with refusal-aware stream handling and safe errors; 9 tests passed and a real owner-session screenplay returned HTTP 200 and appeared in the wizard.
@@ -14,7 +14,7 @@
 - [x] Disable registration and restrict sign-in to admin@songdoe.com without exposing owner credentials.
 - [x] Add long films up to 10 minutes using MiniMax H3 Prism reference-to-video clips, native audio, scene progress, and final assembly.
 - [x] Verify owner-only entry, film timing/credit rules, provider configuration, real AI planning, and the signed-in studio flow.
-- [ ] Save the approved one-minute Prism test film to Library: all four clips now join and play through browser FFmpeg without Shotstack; awaiting owner-account permission to exercise the upload/save flow.
+- [x] Save the approved one-minute Prism test film to Library: Everyday Watch is completed with a saved 60.37s browser-joined MP4, all four original clips and native audio preserved; Library playback and MP4 export verified without Shotstack or new render charges.
 - [x] Fix film resume replaying a dead Sogni job: each attempt gets its own idempotency key while a crash-before-save retry still reuses one; 4 new tests passed and scene 2 started on a fresh job.
 - [x] Add private reusable characters with 1–3 reference photos, selection, and generation conditioning.
 - [x] Verify character limits, signed-in save/reuse/edit/delete, and generation reference delivery with a completed image ad.
