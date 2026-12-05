@@ -9,13 +9,13 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { functionError } from "./studio-utils";
 import { MAX_CHARACTER_IMAGES } from "../../../supabase/functions/_shared/ugc-characters";
-import { referenceImportError } from "./character-import-rules";
+import { uploadCharacterReference } from "./character-reference-upload";
 
 interface SavedCharacter { id: string; name: string; imagePaths: string[]; imageUrls: string[] }
 interface Reference { path: string; url: string }
-interface Props { value?: string | null; onChange: (id: string | null) => void; disabled?: boolean; sourceImages?: string[] }
+interface Props { value?: string | null; onChange: (id: string | null) => void; disabled?: boolean; sourceImages?: string[]; refreshKey?: number }
 
-export default function CharacterPicker({ value, onChange, disabled, sourceImages = [] }: Props) {
+export default function CharacterPicker({ value, onChange, disabled, sourceImages = [], refreshKey = 0 }: Props) {
   const { user } = useAuth();
   const [characters, setCharacters] = useState<SavedCharacter[]>([]);
   const [loading, setLoading] = useState(true);
@@ -39,7 +39,7 @@ export default function CharacterPicker({ value, onChange, disabled, sourceImage
     } catch (e) { setLoadError(e instanceof Error ? e.message : "Could not load characters."); }
     finally { setLoading(false); }
   }, []);
-  useEffect(() => { if (user) void load(); }, [user?.id, load]);
+  useEffect(() => { if (user) void load(); }, [user?.id, load, refreshKey]);
 
   function start(character?: SavedCharacter) {
     setImportedUrls([]);
@@ -81,15 +81,9 @@ export default function CharacterPicker({ value, onChange, disabled, sourceImage
       const response = await fetch(url, { credentials: "omit" });
       if (!response.ok) throw new Error("Could not load this reference image. Download it and upload the photo instead.");
       const blob = await response.blob();
-      const invalid = referenceImportError(references.length, blob.type, blob.size);
-      if (invalid) throw new Error(invalid);
-      const path = `${user.id}/${crypto.randomUUID()}.${blob.type.split("/")[1]}`;
-      const { error: uploadError } = await supabase.storage.from("character-references").upload(path, blob, { contentType: blob.type });
-      if (uploadError) throw uploadError;
-      pendingPaths.current.push(path);
-      const { data, error: signedError } = await supabase.storage.from("character-references").createSignedUrl(path, 3600);
-      if (signedError || !data) throw new Error("Could not preview the saved reference.");
-      setReferences(old => [...old, { path, url: data.signedUrl }]);
+      const reference = await uploadCharacterReference(blob, user.id);
+      pendingPaths.current.push(reference.path);
+      setReferences(old => [...old, reference]);
       setImportedUrls(old => [...old, url]);
     } catch (e) { setError(e instanceof Error ? e.message : "Could not add this reference."); }
     finally { lock.current = false; setUploading(false); }
