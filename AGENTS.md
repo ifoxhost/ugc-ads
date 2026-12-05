@@ -14,3 +14,4 @@
 - Film/video wizard inputs live in focused CinemaForms with separate cinema metadata; normalize only at the authenticated generation boundary to retain compatibility with historical ads without imposing sales fields on stories.
 - Apply shared visual-quality prompt guidance at image and Prism submission boundaries, including resumed scenes, so editable prompts cannot accidentally omit the project's quality defaults.
 - Seedream images use durable Sogni workflows, owner-scoped status checks and stored outputs; keep provider denials terminal and never silently switch the selected model or accept external likeness agreements for the owner.
+- Structured UGC text uses shared refusal-aware parsing before schema validation; consume streams to completion and return safe terminal errors without replaying denied or malformed generations.

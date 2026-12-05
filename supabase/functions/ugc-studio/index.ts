@@ -1,4 +1,5 @@
 import { enforceVisualQuality, NATURAL_REALISM, NATURAL_MOTION } from "../_shared/visual-quality.ts";
+import { parseStructuredOutput, readStructuredText, StructuredOutputError } from "../_shared/ugc-structured-output.ts";
 import { submitSeedreamImage } from "../_shared/sogni-image.ts";
 import { finishSeedreamJob } from "../_shared/seedream-job.ts";
 import { SEEDREAM_MODEL } from "../_shared/seedream-rules.ts";
@@ -127,15 +128,16 @@ Deno.serve(async req=>{
   const key=Deno.env.get("LOVABLE_API_KEY"); if(!["motion","film"].includes(action)&&!key) return json({error:"AI generation is not configured."},503);
   if(action==="scripts"&&cinema){
    const stream=await streamResponse({model:"openai/gpt-6.1-sol",instructions:`Write a natural ${draft.mediaType==="film"?"screenplay with scene headings, actions and dialogue":"on-camera spoken script with only words the speaker will say"} from the supplied story. Do not turn it into an advertisement, hook/CTA structure or product pitch. Preserve supplied character details. ${NATURAL_REALISM} ${NATURAL_MOTION}`,input:[{role:"user",content:[{type:"input_text",text:JSON.stringify(draft.cinema)}]}],text:{format:{type:"json_schema",name:"cinema_script",strict:true,schema:{type:"object",properties:{screenplay:{type:"string"}},required:["screenplay"],additionalProperties:false}}}});
-   let text="";for await(const event of stream){if(event.type==="response.output_text.delta")text+=event.delta;}
-   const output=z.object({screenplay:z.string().trim().min(1).max(20000)}).parse(JSON.parse(text));return json(output);
+   const text=await readStructuredText(stream);
+   const output=z.object({screenplay:z.string().trim().min(1).max(20000)}).safeParse(parseStructuredOutput(text));
+   if(!output.success)return json({error:"AI did not return a usable screenplay. Your draft is preserved; try a new request when ready.",code:"AI_OUTPUT_INVALID"},502);
+   return json(output.data);
   }
   if(action==="scripts") {
    if(!key) return json({error:"AI generation is not configured."},503);
    const {result}=createResponsesCall(req,{baseURL:"https://ai.gateway.lovable.dev/v1",apiKey:key,model:"openai/gpt-6-astra"},[{role:"user",content:JSON.stringify({product:draft.productName,audience:draft.audience,benefit:draft.benefit,offer:draft.offer,cta:draft.cta,framework:draft.framework})}],"Write exactly three distinct concise UGC ad scripts and exactly five alternative short hooks. Use only supplied facts. Never invent discounts, customer testimonials, certifications or performance claims. Scripts use hook, body, cta, caption, angle. Hooks should be short enough to speak in about three seconds.");
    const text=await result.text;
-   const match=text.match(/\{[\s\S]*\}/); if(!match) return json({error:"AI returned no usable scripts. Your product details are preserved."},502);
-   const output=z.object({scripts:z.array(Script).length(3),hooks:z.array(z.string()).length(5)}).safeParse(JSON.parse(match[0]));
+   const output=z.object({scripts:z.array(Script).length(3),hooks:z.array(z.string()).length(5)}).safeParse(parseStructuredOutput(text));
    if(!output.success) return json({error:"AI did not return three scripts and five hooks. Please start a new script request."},502);
    return json(output.data);
   }
@@ -153,8 +155,8 @@ Deno.serve(async req=>{
      required:["scenes"],additionalProperties:false
     }}}
    });
-   let text=""; for await(const event of stream){if(event.type==="response.output_text.delta") text+=event.delta;}
-   const output=z.object({scenes:z.array(z.object({prompt:z.string().trim().min(1).max(7000)})).length(shell.length)}).safeParse(JSON.parse(text));
+   const text=await readStructuredText(stream);
+   const output=z.object({scenes:z.array(z.object({prompt:z.string().trim().min(1).max(7000)})).length(shell.length)}).safeParse(parseStructuredOutput(text));
    if(!output.success) return json({error:`AI did not return the required ${shell.length} film scenes. Try planning again.`},502);
    return json({scenes:output.data.scenes.map((scene,index)=>({...scene,duration:shell[index].duration})),durationSec:draft.filmDuration,creditCost:filmCreditCost(draft.filmDuration)});
   }
@@ -241,5 +243,5 @@ Deno.serve(async req=>{
   const {error:saveError}=await sb.from("generated_ads").update({generated_image_url:url.publicUrl,status:"completed",completed_at:new Date().toISOString(),ad_copy:{draft:action==="reference-image"?{...draft,mediaType:"image"}:draft,referenceImage:action==="reference-image",productName:draft.productName,framework:draft.framework,headline:script.hook,cta:script.cta,caption:script.caption,imageEngine:engine,imageModel:engine==="flux"?"fal-ai/flux-pro/kontext/max/multi":"google/gemini-3.1-flash-image",pipelineStage:"done"}}).eq("id",adId); if(saveError) throw new Error("Could not save the completed ad.");
   await sb.from("notifications").insert({user_id:user.id,type:"ad_completed",title:"Your UGC image ad is ready",body:draft.productName,url:`/library?ad=${adId}`});
   return json({adId,generatedImageUrl:url.publicUrl});
- }catch(e){const message=e instanceof Error?e.message:"Generation could not complete."; console.error("ugc-studio failure",{adId,errorType:e instanceof Error?e.name:"unknown"}); if(adId){const {data:latest}=await sb.from("generated_ads").select("ad_copy").eq("id",adId).maybeSingle(); await sb.from("generated_ads").update({status:"failed",ad_copy:{...((latest?.ad_copy||{}) as Record<string,unknown>),error:message,pipelineStage:"failed"}}).eq("id",adId);} const status=typeof e==="object"&&e&&"statusCode"in e?Number(e.statusCode):500; return json({error:message,adId},[400,401,402,403,404,429].includes(status)?status:500);}
+ }catch(e){const message=e instanceof Error?e.message:"Generation could not complete."; console.error("ugc-studio failure",{adId,errorType:e instanceof Error?e.name:"unknown",...(e instanceof StructuredOutputError?{code:e.code}:{})}); if(adId){const {data:latest}=await sb.from("generated_ads").select("ad_copy").eq("id",adId).maybeSingle(); await sb.from("generated_ads").update({status:"failed",ad_copy:{...((latest?.ad_copy||{}) as Record<string,unknown>),error:message,pipelineStage:"failed"}}).eq("id",adId);} const status=typeof e==="object"&&e&&"statusCode"in e?Number(e.statusCode):500; return json({error:message,adId,...(e instanceof StructuredOutputError?{code:e.code}:{})},[400,401,402,403,404,422,429,502].includes(status)?status:500);}
 });

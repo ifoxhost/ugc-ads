@@ -1,4 +1,5 @@
 # UGC Ads Studio
+- [x] Fix screenplay/film-plan JSON crashes with refusal-aware stream handling and safe errors; 9 tests passed and a real owner-session screenplay returned HTTP 200 and appeared in the wizard.
 - [x] Distinguish film/video forms from ad forms and apply natural-realism guidance; owner-session narrative planning and mobile/desktop forms verified.
 - [x] Add Seedream 5.5 Uncensored through Sogni with opt-in, reference support, durable jobs and status/error handling; catalog and real Premium Spark rejection verified.
 - [x] Save persistent project guidance and creation guidelines; 43 studio tests passed and owner-session four-scene narrative plan verified.
