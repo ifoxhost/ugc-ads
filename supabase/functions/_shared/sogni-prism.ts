@@ -72,6 +72,41 @@ export function prismIdempotencyKey(adId: string, sceneIndex: number, attempt = 
   return `ugc-film-${adId}-scene-${sceneIndex}-attempt-${Math.max(0, Math.floor(Number(attempt || 0)))}`;
 }
 
+export function prismWorkflowBody(options: {
+  adId: string;
+  sceneIndex: number;
+  prompt: string;
+  duration: number;
+  imageUrls: string[];
+  aspectRatio: string;
+}): Record<string, unknown> {
+  const references = options.imageUrls.slice(0, 9);
+  const dimensions = prismDimensions(options.aspectRatio);
+  return {
+    input: {
+      title: `UGC long film ${options.adId} · scene ${options.sceneIndex + 1}`,
+      steps: [{
+        id: "clip",
+        toolName: "generate_video",
+        arguments: {
+          prompt: enforceVisualQuality(options.prompt.slice(0, 5600), true),
+          modelId: PRISM_MODEL_ID,
+          duration: options.duration,
+          referenceImageIndices: references.map((_, index) => -(index + 1)),
+          ...dimensions,
+          generateAudio: true,
+        },
+      }],
+    },
+    media_references: references.map(url => ({ kind: "image", url })),
+    billing_mode: "auto",
+    token_type: "auto",
+    app_source: "ugc-ads-studio",
+    confirm_cost: true,
+    safe_content_filter: false,
+  };
+}
+
 export async function submitPrismClip(options: {
   adId: string;
   sceneIndex: number;
@@ -83,33 +118,11 @@ export async function submitPrismClip(options: {
 }): Promise<{ workflowId: string }> {
   const references = options.imageUrls.slice(0, 9);
   if (!references.length) throw new Error("Prism needs at least one product or character reference image.");
-  const dimensions = prismDimensions(options.aspectRatio);
   const attempt = Math.max(0, Math.floor(Number(options.attempt || 0)));
   const payload = await sogniRequest("/v1/creative-agent/workflows", {
     method: "POST",
     headers: { "Idempotency-Key": prismIdempotencyKey(options.adId, options.sceneIndex, attempt) },
-    body: JSON.stringify({
-      input: {
-        title: `UGC long film ${options.adId} · scene ${options.sceneIndex + 1}`,
-        steps: [{
-          id: "clip",
-          toolName: "generate_video",
-          arguments: {
-            prompt: enforceVisualQuality(options.prompt.slice(0, 5600), true),
-            modelId: PRISM_MODEL_ID,
-            duration: options.duration,
-            referenceImageIndices: references.map((_, index) => -(index + 1)),
-            ...dimensions,
-            generateAudio: true,
-          },
-        }],
-      },
-      media_references: references.map(url => ({ kind: "image", url })),
-      billing_mode: "auto",
-      token_type: "auto",
-      app_source: "ugc-ads-studio",
-      confirm_cost: true,
-    }),
+    body: JSON.stringify(prismWorkflowBody(options)),
   });
   const workflowId = payload?.data?.workflow?.workflowId;
   if (typeof workflowId !== "string" || !workflowId) throw new Error("Sogni did not return a Prism job. No plan credit was charged.");
