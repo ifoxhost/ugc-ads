@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Film, ImageIcon, Loader2, RefreshCw, Save, Upload, Link2, Plus } from "lucide-react";
+import { Film, ImageIcon, Loader2, RefreshCw, Save, Upload, Link2, Plus, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
@@ -17,6 +17,8 @@ import { captureLastFrame } from "./storyboard-frame";
 import SubscriptionPlansDialog from "@/components/SubscriptionPlansDialog";
 import H3SceneSettings from "./H3SceneSettings";
 import SceneImageDownload from "./SceneImageDownload";
+import { allSceneVideosReady, renderSceneVideoBatch } from "./scene-video-batch";
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
 import type { H3SceneSettings as SceneSettings } from "../../../supabase/functions/_shared/h3-scene-rules";
 
 export default function StoryboardEditor({ draft, onChange, onRefresh, planning = false }: { draft: StudioDraft; onChange: (patch: Partial<StudioDraft>) => void; onRefresh?: () => Promise<void>; planning?: boolean }) {
@@ -30,6 +32,9 @@ export default function StoryboardEditor({ draft, onChange, onRefresh, planning 
   const [creating, setCreating] = useState(false);
   const [showPlans, setShowPlans] = useState(false);
   const [focused, setFocused] = useState(0);
+  const [batch, setBatch] = useState(false);
+  const [confirmVideos, setConfirmVideos] = useState(false);
+  const stopBatch = useRef(false);
   const live = useRef(true);
   const locked = useRef(false);
   const capturing = useRef(new Set<string>());
@@ -47,14 +52,14 @@ export default function StoryboardEditor({ draft, onChange, onRefresh, planning 
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => { setFocused(current => Math.max(0, Math.min(current, draft.filmScenes.length - 1))); setScenes([]); setStatus(""); if (id) void load(); }, [id, draft.filmScenes.length]);
   useEffect(() => {
-    if (!id || !rendering) return;
+    if (!id || !rendering || batch) return;
     const timer = window.setInterval(() => void load(), 15000);
     return () => window.clearInterval(timer);
-  }, [id, rendering]);
+  }, [id, rendering, batch]);
   useEffect(() => {
     const scene = scenes.find(s => s.status === "done" && s.videoUrl && !s.endFrameUrl && !capturing.current.has(s.videoUrl));
-    if (scene) void saveLastFrame(scene);
-  }, [scenes]);
+    if (scene && !batch) void saveLastFrame(scene);
+  }, [scenes, batch]);
   useEffect(() => {
     if (!draft.refreshSceneImages || locked.current || creating) return;
     if (!hasActiveSubscription) { onChange({ refreshSceneImages: false }); setShowPlans(true); return; }
@@ -80,6 +85,11 @@ export default function StoryboardEditor({ draft, onChange, onRefresh, planning 
       if (data.error) setError(data.error);
     } catch (e) { if (live.current) setError(e instanceof Error ? e.message : "Could not load the storyboard."); }
   }
+  async function readScenes(): Promise<FilmSceneStatus[]> {
+    const data = await invoke("storyboard-status");
+    if (live.current) { setScenes(data.scenes || []); setStatus(data.status); setStage(data.stage || ""); }
+    return data.scenes || [];
+  }
   async function uploadFrame(blob: Blob, suffix = "png") {
     if (!user) throw new Error("Sign in to save a scene reference.");
     const path = `${user.id}/storyboard-${crypto.randomUUID()}.${suffix}`;
@@ -87,15 +97,15 @@ export default function StoryboardEditor({ draft, onChange, onRefresh, planning 
     if (error) throw new Error("Could not upload the scene reference.");
     return path;
   }
-  async function saveLastFrame(scene: FilmSceneStatus) {
-    if (!scene.videoUrl || !id) return;
+  async function saveLastFrame(scene: FilmSceneStatus, strict = false) {
+    if (!scene.videoUrl || !currentId.current) return;
     capturing.current.add(scene.videoUrl);
     try {
       setStage(`Saving scene ${scene.index + 1} continuation frame…`);
       const path = await uploadFrame(await captureLastFrame(scene.videoUrl));
       const data = await invoke("storyboard-frame", { index: scene.index, path, videoUrl: scene.videoUrl });
       if (live.current) { setScenes(current => current.map(s => s.id === scene.id ? { ...s, endFrameUrl: data.endFrameUrl } : s)); setStage("Continuation frame saved"); }
-    } catch (e) { if (live.current) setError(e instanceof Error ? e.message : "Could not save the continuation frame."); }
+    } catch (e) { capturing.current.delete(scene.videoUrl); if (strict) throw e; if (live.current) setError(e instanceof Error ? e.message : "Could not save the continuation frame."); }
   }
   async function create() {
     if (!hasActiveSubscription) { setShowPlans(true); return; }
@@ -165,6 +175,37 @@ export default function StoryboardEditor({ draft, onChange, onRefresh, planning 
     }
     setStage("Scene images ready");
   }
+  async function allVideos(regenerate: boolean) {
+    stopBatch.current = false; setBatch(true);
+    try {
+      const complete = await renderSceneVideoBatch({
+        count: latest.current.filmScenes.length, regenerate,
+        stopped: () => stopBatch.current || !live.current,
+        read: readScenes,
+        render: async index => {
+          setFocused(index); setBusy(index);
+          await saveScene({}, index);
+          const data = await invoke("storyboard-render", { index });
+          setScenes(data.scenes || []); setStatus(data.status); setStage(data.stage || `Rendering scene ${index + 1}`);
+        },
+        finish: async index => {
+          for (let attempt = 0; attempt < 180; attempt++) {
+            if (!live.current) return;
+            const rows = await readScenes();
+            const scene = rows.find(item => item.index === index);
+            if (scene?.status === "failed") throw new Error(scene.error || `Scene ${index + 1} failed.`);
+            if (scene?.status === "done" && scene.videoUrl) {
+              if (!scene.endFrameUrl) await saveLastFrame(scene, true);
+              return;
+            }
+            await new Promise(resolve => setTimeout(resolve, 10000));
+          }
+          throw new Error(`Scene ${index + 1} is still processing. Its accepted job is preserved; refresh before continuing.`);
+        },
+      });
+      setStage(complete ? "All scene videos ready · Join clips in browser" : "Stopped after the current scene. Saved clips are preserved.");
+    } finally { if (live.current) setBatch(false); }
+  }
   async function refreshImage() {
     const imageId = saved?.pendingImageAdId || selected?.imageAdId;
     if (!imageId || !saved?.pendingImageAdId && saved?.imageAdId === imageId) { await load(); return; }
@@ -195,6 +236,7 @@ export default function StoryboardEditor({ draft, onChange, onRefresh, planning 
     <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-2"><Film className="h-5 w-5 text-primary"/><h3 className="text-lg">Storyboard</h3><Badge variant="outline">{scenes.filter(s => s.status === "done").length}/{draft.filmScenes.length} clips</Badge></div>{id && <Button variant="ghost" size="icon" title="Refresh storyboard" aria-label="Refresh storyboard" onClick={() => void act(refreshImage)} disabled={disabled}><RefreshCw className="h-4 w-4"/></Button>}</div>
     <>
       <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={disabled || draft.imageEngine === "seedream" && !draft.seedreamConsent} onClick={() => void act(() => allImages())}><ImageIcon className="mr-2 h-4 w-4"/>Generate missing scene images</Button><Button variant="outline" disabled={disabled || draft.imageEngine === "seedream" && !draft.seedreamConsent} onClick={() => void act(() => allImages(true))}><RefreshCw className="mr-2 h-4 w-4"/>Regenerate all scene images</Button></div>
+      <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={disabled} onClick={() => void act(() => allVideos(false))}><Film className="mr-2 h-4 w-4"/>Render remaining scene videos</Button><Button variant="outline" disabled={disabled} onClick={() => setConfirmVideos(true)}><RefreshCw className="mr-2 h-4 w-4"/>Regenerate all scene videos</Button>{batch && <Button variant="outline" onClick={() => { stopBatch.current = true; setStage("Stopping after the current scene…"); }}><Square className="mr-2 h-4 w-4"/>Stop after current scene</Button>}</div>
       <div className="flex gap-3 overflow-x-auto pb-2" aria-label="Storyboard scenes">{draft.filmScenes.map((scene, index) => { const item = scenes.find(s => s.index === index); const prev = scenes.find(s => s.index === index - 1); const thumbnail = item?.startImageUrl || scene.startImageUrl || (index > 0 ? prev?.endFrameUrl : null); return <Button key={index} variant={focused === index ? "secondary" : "outline"} aria-label={`Select scene ${index + 1}`} aria-pressed={focused === index} disabled={busy !== null || creating || planning} onClick={() => setFocused(index)} className="h-auto w-28 shrink-0 flex-col gap-2 p-2"><span className="flex aspect-video w-full items-center justify-center overflow-hidden rounded-sm bg-muted">{thumbnail ? <img src={thumbnail} alt={`Scene ${index + 1} opening frame`} className="h-full w-full object-cover"/> : <ImageIcon className="h-5 w-5 text-muted-foreground"/>}</span><span className="text-xs">Scene {index + 1} · {scene.duration}s</span><span className="text-xs text-muted-foreground">{item?.status === "done" ? "Rendered" : item?.status === "rendering" ? "Rendering" : "Draft"}</span></Button>; })}</div>
       {scriptImage && auto && <div className="space-y-2"><Label>Scene {focused + 1} · Script image</Label><img src={scriptImage} alt={`Scene ${focused + 1} script image`} className="aspect-video max-h-80 w-full rounded-md bg-secondary object-contain"/></div>}
       <div className="grid gap-5 xl:grid-cols-2"><div className="min-w-0 space-y-3"><div className="flex items-center justify-between"><Label>Scene {focused + 1} · Opening frame</Label>{auto && <Badge variant="outline"><Link2 className="mr-1 h-3 w-3"/>Previous scene</Badge>}</div><div className="flex aspect-video w-full items-center justify-center overflow-hidden rounded-md border border-border bg-secondary">{preview ? <img src={preview} alt={`Scene ${focused + 1} start frame preview`} className="h-full w-full object-contain"/> : <ImageIcon className="h-10 w-10 text-muted-foreground"/>}</div>{focused > 0 && <Select disabled={disabled} value={auto ? "previous" : "custom"} onValueChange={value => void act(() => saveScene({ referenceMode: value }))}><SelectTrigger aria-label="Opening frame source"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="previous">Previous scene’s last frame</SelectItem><SelectItem value="custom">Custom scene image</SelectItem></SelectContent></Select>}
@@ -202,9 +244,10 @@ export default function StoryboardEditor({ draft, onChange, onRefresh, planning 
       <SceneImageDownload url={preview || scriptImage} name={`scene-${focused + 1}-opening-frame`}/></div><div className="min-w-0 space-y-3"><Label htmlFor={`storyboard-prompt-${focused}`}>Scene {focused + 1} direction</Label><Textarea id={`storyboard-prompt-${focused}`} value={selected?.prompt || ""} disabled={disabled} maxLength={7000} rows={6} onChange={event => edit(event.target.value)}/><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={disabled} onClick={() => void act(() => saveScene())}><Save className="mr-2 h-4 w-4"/>Save scene</Button><Button disabled={disabled || !preview} onClick={() => void act(async () => { await saveScene(); const data = await invoke("storyboard-render", { index: focused }); setScenes(data.scenes || []); setStatus(data.status); setStage(data.stage || "Scene queued"); })}>{busy === focused ? <Loader2 className="mr-2 h-4 w-4 animate-spin"/> : <Film className="mr-2 h-4 w-4"/>}{saved?.status === "done" ? "Regenerate video" : "Render scene video"} · 1 credit</Button></div>{saved?.videoUrl && <video key={saved.videoUrl} src={saved.videoUrl} controls playsInline className="aspect-video w-full rounded-md border border-border bg-secondary"/>}{saved?.videoUrl && !saved.endFrameUrl && saved.status === "done" && <Button variant="outline" disabled={disabled} onClick={() => void act(() => saveLastFrame(saved))}><Link2 className="mr-2 h-4 w-4"/>Retry continuation frame</Button>}{saved?.sourceVideoUrl && previous?.videoUrl !== saved.sourceVideoUrl && <p className="text-sm text-destructive">Previous scene changed. Regenerate this clip to restore continuity.</p>}{saved?.error && <p role="alert" className="text-sm text-destructive">{saved.error}</p>}</div></div>
       <H3SceneSettings value={{...saved,...selected,referenceVideoUrl:selected?.referenceVideoPath === null ? null : saved?.referenceVideoUrl ?? selected?.referenceVideoUrl}} onChange={settings} onVideo={file => void act(() => replaceVideo(file))} disabled={disabled}/>
       <ImageEnginePicker draft={draft} onChange={onChange} disabled={disabled}/>
-      {scenes.length > 0 && scenes.every(s => s.status === "done") && id && status !== "completed" && <BrowserFilmAssembler adId={id} onSaved={async () => { await load(); await onRefresh?.(); }}/>} {status === "completed" && <Badge>Saved to Library</Badge>}
+      {!disabled && allSceneVideosReady(scenes, draft.filmScenes.length) && id && status !== "completed" && <BrowserFilmAssembler adId={id} onSaved={async () => { await load(); await onRefresh?.(); }}/>} {status === "completed" && <Badge>Saved to Library</Badge>}
     </>
     {stage && <p role="status" className="text-sm text-muted-foreground">{stage}</p>}{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <SubscriptionPlansDialog open={showPlans} onOpenChange={setShowPlans}/>
+    <AlertDialog open={confirmVideos} onOpenChange={setConfirmVideos}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Regenerate all scene videos?</AlertDialogTitle><AlertDialogDescription>Regenerate {draft.filmScenes.length} clips from their saved scene references in order, preserving previous clip versions. Plan cost: {draft.filmScenes.length} credits, one per accepted clip; admin bypass applies. Sogni usage is charged separately. Keep this tab open. Required provider reviews remain enforced.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => void act(() => allVideos(true))}>Regenerate all videos</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </div>;
 }
