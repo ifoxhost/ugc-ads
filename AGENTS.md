@@ -19,3 +19,4 @@
 - Seedream images use durable Sogni workflows, owner-scoped status checks and stored outputs; keep provider denials terminal and never silently switch the selected model or accept external likeness agreements for the owner.
 - Structured UGC text uses shared refusal-aware parsing before schema validation; consume streams to completion and return safe terminal errors without replaying denied or malformed generations.
 - Cinema screenplay and film-scene planning use the shared authenticated Sogni text adapter with JSON-object responses and completion/schema validation; keep planning independent of render providers and never silently fall back on provider errors.
+- Seedream edit workflows append identity-preservation guidance to all supplied references; character imports copy selected uploaded/generated photos into private owner storage before saving, so reusable characters never depend on public or provider URLs.

@@ -9,12 +9,13 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { functionError } from "./studio-utils";
 import { MAX_CHARACTER_IMAGES } from "../../../supabase/functions/_shared/ugc-characters";
+import { referenceImportError } from "./character-import-rules";
 
 interface SavedCharacter { id: string; name: string; imagePaths: string[]; imageUrls: string[] }
 interface Reference { path: string; url: string }
-interface Props { value?: string | null; onChange: (id: string | null) => void; disabled?: boolean }
+interface Props { value?: string | null; onChange: (id: string | null) => void; disabled?: boolean; sourceImages?: string[] }
 
-export default function CharacterPicker({ value, onChange, disabled }: Props) {
+export default function CharacterPicker({ value, onChange, disabled, sourceImages = [] }: Props) {
   const { user } = useAuth();
   const [characters, setCharacters] = useState<SavedCharacter[]>([]);
   const [loading, setLoading] = useState(true);
@@ -23,6 +24,7 @@ export default function CharacterPicker({ value, onChange, disabled }: Props) {
   const [editing, setEditing] = useState<string | undefined>();
   const [name, setName] = useState("");
   const [references, setReferences] = useState<Reference[]>([]);
+  const [importedUrls, setImportedUrls] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
@@ -40,6 +42,7 @@ export default function CharacterPicker({ value, onChange, disabled }: Props) {
   useEffect(() => { if (user) void load(); }, [user?.id, load]);
 
   function start(character?: SavedCharacter) {
+    setImportedUrls([]);
     setEditing(character?.id); setName(character?.name || "");
     setReferences(character?.imagePaths.map((path, i) => ({ path, url: character.imageUrls[i] })) || []);
     pendingPaths.current = []; setError(""); setOpen(true);
@@ -69,6 +72,27 @@ export default function CharacterPicker({ value, onChange, disabled }: Props) {
       }
     } catch (e) { setError(e instanceof Error ? e.message : "Upload failed."); }
     finally { setReferences(old => [...old, ...added]); setUploading(false); lock.current = false; }
+  }
+  async function importReference(url: string) {
+    if (!user || lock.current) return;
+    if (references.length >= MAX_CHARACTER_IMAGES) { setError("Maximum 3 photos per character. Remove a photo before adding another."); return; }
+    lock.current = true; setUploading(true); setError("");
+    try {
+      const response = await fetch(url, { credentials: "omit" });
+      if (!response.ok) throw new Error("Could not load this reference image. Download it and upload the photo instead.");
+      const blob = await response.blob();
+      const invalid = referenceImportError(references.length, blob.type, blob.size);
+      if (invalid) throw new Error(invalid);
+      const path = `${user.id}/${crypto.randomUUID()}.${blob.type.split("/")[1]}`;
+      const { error: uploadError } = await supabase.storage.from("character-references").upload(path, blob, { contentType: blob.type });
+      if (uploadError) throw uploadError;
+      pendingPaths.current.push(path);
+      const { data, error: signedError } = await supabase.storage.from("character-references").createSignedUrl(path, 3600);
+      if (signedError || !data) throw new Error("Could not preview the saved reference.");
+      setReferences(old => [...old, { path, url: data.signedUrl }]);
+      setImportedUrls(old => [...old, url]);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not add this reference."); }
+    finally { lock.current = false; setUploading(false); }
   }
   async function save() {
     if (lock.current || !name.trim() || !references.length) return;
@@ -116,6 +140,7 @@ export default function CharacterPicker({ value, onChange, disabled }: Props) {
       <div className="flex items-center justify-between"><Label>Character sheet</Label><span className="text-xs text-muted-foreground">{references.length}/3 photos</span></div>
       <div className="grid grid-cols-3 gap-3">{references.map((ref, i) => <div key={ref.path} className="min-w-0"><div className="relative aspect-[3/4] overflow-hidden rounded-lg border border-border bg-secondary"><img src={ref.url} alt={`Character reference ${i+1}`} className="h-full w-full object-cover" /><Button size="icon" variant="secondary" className="absolute right-1 top-1 h-7 w-7" title="Remove reference" aria-label={`Remove character photo ${i+1}`} disabled={busy || uploading} onClick={() => setReferences(old => old.filter(item => item.path !== ref.path))}><X className="h-3 w-3" /></Button></div><p className="mt-2 text-xs text-muted-foreground">Reference {i+1}</p></div>)}{references.length < MAX_CHARACTER_IMAGES && <label className="relative flex aspect-[3/4] cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-secondary/20 text-center"><Upload className="h-5 w-5 text-primary" /><span className="text-xs">{uploading ? "Uploading…" : "Add photos"}</span><input type="file" aria-label="Upload character photos" accept="image/png,image/jpeg,image/webp" multiple disabled={busy || uploading} className="absolute inset-0 w-full cursor-pointer opacity-0" onChange={e => { void upload(e.target.files); e.target.value = ""; }} /></label>}</div>
       <p id="character-photo-limits" className="text-xs text-muted-foreground">1–3 photos of the same person, from different angles · PNG, JPG, WEBP · 10 MB each · private to your account</p>
+      {sourceImages.length > 0 && <div className="space-y-3 border-t border-border pt-4"><Label>Uploaded & generated references</Label><div className="grid grid-cols-3 gap-3">{[...new Set(sourceImages)].map((url, i) => <div key={url} className="relative aspect-[3/4] overflow-hidden rounded-lg border border-border bg-secondary"><img src={url} alt={`Available reference ${i+1}`} className="h-full w-full object-contain"/><Button variant="secondary" size="icon" className="absolute bottom-1 right-1 h-8 w-8" title="Add reference to character" aria-label={`Add reference ${i+1} to character`} disabled={busy || uploading || references.length >= MAX_CHARACTER_IMAGES || importedUrls.includes(url)} onClick={() => void importReference(url)}>{importedUrls.includes(url) ? <Check className="h-4 w-4"/> : <Plus className="h-4 w-4"/>}</Button></div>)}</div></div>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex justify-end gap-2"><Button variant="ghost" disabled={busy || uploading} onClick={() => void close()}>Cancel</Button><Button disabled={busy || uploading || !name.trim() || !references.length} onClick={() => void save()}>{busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save character</Button></div>
     </DialogContent></Dialog>

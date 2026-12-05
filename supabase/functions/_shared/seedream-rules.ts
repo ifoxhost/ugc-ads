@@ -1,4 +1,5 @@
 export const SEEDREAM_MODEL = "seedream-5-5-uncensored";
+export const REFERENCE_IDENTITY = "Use every supplied image as a visual reference, not just inspiration. Preserve the exact recognizable identity and look of each referenced subject: facial structure, skin tone, eyes, hair, age, body proportions, clothing and distinguishing details; preserve referenced objects, colors and packaging. Create an additional view of the same subjects, never a replacement person, blended face or redesigned object. Change only the pose, framing, setting or lighting requested in the direction. Reference appearance overrides conflicting text descriptions. Produce one coherent photograph, not a collage.";
 export function seedreamDimensions(ratio:string) { return ratio==="16:9"?{width:2048,height:1152}:ratio==="9:16"?{width:1152,height:2048}:ratio==="4:5"?{width:1280,height:1600}:{width:1536,height:1536}; }
 export function seedreamValidation(consent:boolean, references:string[]) {
   if(!consent) return "Confirm you are 18 or older and have permission to use the supplied likenesses before using Seedream.";
@@ -8,5 +9,5 @@ export function seedreamValidation(consent:boolean, references:string[]) {
 }
 export function seedreamWorkflow(prompt:string,references:string[],ratio:string,confirmCost=true) {
   const indices=references.map((_,index)=>-(index+1));
-  return {input:{title:"Seedream image",steps:[{id:"image",toolName:references.length?"edit_image":"generate_image",arguments:{model:SEEDREAM_MODEL,prompt,...seedreamDimensions(ratio),numberOfVariations:1,...(references.length?{sourceImageIndex:-1,sourceImageIndices:indices}:{})}}]},media_references:references.map(url=>({kind:"image",url})),safe_content_filter:false,token_type:"spark",billing_mode:"tokens",app_source:"ugc-ads-studio",confirm_cost:confirmCost};
+  return {input:{title:"Seedream image",steps:[{id:"image",toolName:references.length?"edit_image":"generate_image",arguments:{model:SEEDREAM_MODEL,prompt:references.length?`${prompt}\n\n${REFERENCE_IDENTITY}`:prompt,...seedreamDimensions(ratio),numberOfVariations:1,...(references.length?{sourceImageIndex:-1,sourceImageIndices:indices}:{})}}]},media_references:references.map(url=>({kind:"image",url})),safe_content_filter:false,token_type:"spark",billing_mode:"tokens",app_source:"ugc-ads-studio",confirm_cost:confirmCost};
 }
