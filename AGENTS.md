@@ -11,3 +11,6 @@
 - Dashboard and Library display completed film scenes through `FilmClipGallery` and owner-filtered `useStudioAds` reads; keep clips separate from parent-ad bulk deletion to preserve resumable film state.
 - The video pipeline composes owner-filtered ads and scene rows from useStudioAds; show recorded charges or admin bypass separately from planned credit estimates to avoid inventing billing history.
 - Create wizard modes reuse StudioWorkspace validation and generation actions, selected by query parameters, so guided and standard creation cannot diverge.
+- Film/video wizard inputs live in focused CinemaForms with separate cinema metadata; normalize only at the authenticated generation boundary to retain compatibility with historical ads without imposing sales fields on stories.
+- Apply shared visual-quality prompt guidance at image and Prism submission boundaries, including resumed scenes, so editable prompts cannot accidentally omit the project's quality defaults.
+- Seedream images use durable Sogni workflows, owner-scoped status checks and stored outputs; keep provider denials terminal and never silently switch the selected model or accept external likeness agreements for the owner.

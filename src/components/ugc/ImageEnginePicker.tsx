@@ -1,0 +1,7 @@
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import type { StudioDraft } from "./studio-types";
+export default function ImageEnginePicker({draft,onChange,disabled=false}:{draft:StudioDraft;onChange:(patch:Partial<StudioDraft>)=>void;disabled?:boolean}) {
+  return <div className="space-y-3"><Label>Image model</Label><div className="flex flex-wrap gap-2">{([["gemini","Gemini"],["flux","FLUX · fal.ai"],["seedream","Seedream 5.5 Uncensored · Sogni"]] as const).map(([value,label])=><Button key={value} disabled={disabled} variant={(draft.imageEngine||"gemini")===value?"secondary":"outline"} onClick={()=>onChange({imageEngine:value})}>{label}</Button>)}</div>{draft.imageEngine==="seedream"&&<div className="space-y-3 border-l-2 border-primary pl-4"><p className="text-xs text-muted-foreground">Premium Spark required on Sogni, including Unlimited plans. Provider terms and likeness consent still apply.</p><div className="flex items-start gap-3"><Checkbox id="seedream-consent" checked={draft.seedreamConsent===true} disabled={disabled} onCheckedChange={value=>onChange({seedreamConsent:value===true})}/><Label htmlFor="seedream-consent" className="text-xs leading-relaxed">I am 18 or older, have permission to use these likenesses, and will follow Sogni’s terms.</Label></div></div>}</div>;
+}

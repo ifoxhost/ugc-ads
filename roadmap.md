@@ -1,4 +1,9 @@
 # UGC Ads Studio
+- [x] Distinguish film/video forms from ad forms and apply natural-realism guidance; owner-session narrative planning and mobile/desktop forms verified.
+- [x] Add Seedream 5.5 Uncensored through Sogni with opt-in, reference support, durable jobs and status/error handling; catalog and real Premium Spark rejection verified.
+- [x] Save persistent project guidance and creation guidelines; 43 studio tests passed and owner-session four-scene narrative plan verified.
+- [ ] Verify a completed Seedream image: blocked by Sogni Premium Spark requirement (live HTTP 402); external likeness consent may also be required.
+- [ ] Copy the saved creation guidelines into the separate Project Settings → Instructions field: blocked because no settings-edit tool is available in this session.
 - [x] Add /pipeline with expandable scenes, durations, recorded/admin-bypass credits, status filters, and clip playback; film/video wizards on Create verified through generation review in the owner session, desktop/mobile layouts and 22 tests passed.
 - [x] Show completed Prism scene videos in the owner's Dashboard and Library; owner-session playback (15.08s), Library MP4 download, 911px/desktop layouts, and scene visibility tests verified.
 - [x] Disable registration and restrict sign-in to admin@songdoe.com without exposing owner credentials.

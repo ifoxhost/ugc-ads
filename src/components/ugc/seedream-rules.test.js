@@ -1,0 +1,6 @@
+import {test,expect} from "bun:test";
+import {seedreamWorkflow,seedreamValidation,seedreamDimensions} from "../../../supabase/functions/_shared/seedream-rules";
+test("Seedream needs adult/likeness opt-in",()=>{expect(seedreamValidation(false,[])).not.toBeNull();expect(seedreamValidation(true,[])).toBeNull();});
+test("Seedream accepts ten references and rejects eleven",()=>{expect(seedreamValidation(true,Array(10).fill("https://example.com/a.png"))).toBeNull();expect(seedreamValidation(true,Array(11).fill("https://example.com/a.png"))).toBe("Seedream accepts at most 10 reference images.");});
+test("multi-reference edits explicitly select every supplied reference",()=>{const body=seedreamWorkflow("Portrait",["https://example.com/a.png","https://example.com/b.png"],"16:9");expect(body.input.steps[0].toolName).toBe("edit_image");expect(body.input.steps[0].arguments.sourceImageIndices).toEqual([-1,-2]);expect(body.input.steps[0].arguments.model).toBe("seedream-5-5-uncensored");expect(body.safe_content_filter).toBe(false);expect(body.token_type).toBe("spark");});
+test("text-only generation uses supported portrait dimensions",()=>{expect(seedreamWorkflow("Portrait",[],"9:16").input.steps[0].toolName).toBe("generate_image");expect(seedreamDimensions("9:16")).toEqual({width:1152,height:2048});});

@@ -1,3 +1,4 @@
+import { enforceVisualQuality } from "./visual-quality.ts";
 import { PRISM_MODEL_ID, prismDimensions } from "./long-film.ts";
 
 const SOGNI_GATEWAY = "https://connector-gateway.lovable.dev/udc_sogni_ai";
@@ -15,8 +16,8 @@ function safeProviderText(input: string): string {
   return text.replace(/(Bearer|Key)\s+[A-Za-z0-9_\-:.]+/gi, "$1 [REDACTED]").slice(0, 800);
 }
 
-async function sogniRequest(path: string, init: RequestInit = {}) {
-  if (!sogniConfigured()) throw new Error("MiniMax H3 Prism is not connected. Connect Sogni and try again; no plan credit was charged.");
+export async function sogniRequest(path: string, init: RequestInit = {}, model = "Prism") {
+  if (!sogniConfigured()) throw new Error(`${model} is not connected. Connect Sogni and try again; no plan credit was charged.`);
   const response = await fetch(`${SOGNI_GATEWAY}${path}`, {
     ...init,
     headers: {
@@ -32,7 +33,7 @@ async function sogniRequest(path: string, init: RequestInit = {}) {
     console.error("Sogni Prism request failed", { status: response.status, body: safe });
     let providerMessage = "";
     try { providerMessage = JSON.parse(text)?.message || ""; } catch { /* response was not JSON */ }
-    if (response.status === 402 || response.status === 403) throw new Error("Sogni could not start Prism. Check the Sogni plan or balance; no new plan credit was charged.");
+    if (response.status === 402 || response.status === 403) { const error = new Error(safeProviderText(providerMessage) || `Sogni could not start ${model}. Check the Sogni plan, Premium Spark balance or required consent; no new plan credit was charged.`); Object.assign(error,{statusCode:response.status}); throw error; }
     if (response.status === 429) throw new Error("Sogni is rate-limiting new clips. Wait a moment, then resume the film; completed clips are preserved.");
     throw new Error(safeProviderText(providerMessage) || `Sogni Prism request failed (${response.status}).`);
   }
@@ -60,7 +61,7 @@ export async function submitPrismClip(options: {
           id: "clip",
           toolName: "generate_video",
           arguments: {
-            prompt: options.prompt.slice(0, 7000),
+            prompt: enforceVisualQuality(options.prompt.slice(0, 5600), true),
             modelId: PRISM_MODEL_ID,
             duration: options.duration,
             referenceImageIndices: references.map((_, index) => -(index + 1)),

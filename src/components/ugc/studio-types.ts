@@ -4,10 +4,13 @@ export interface AdScript { angle: string; hook: string; body: string; cta: stri
 export interface FilmScenePlan { prompt: string; duration: number }
 export interface FilmSceneStatus extends FilmScenePlan { id: string; index: number; status: string; videoUrl?: string | null; error?: string | null }
 export interface StudioDraft {
+  creationMode?: "ad" | "film" | "video";
+  cinema?: { title: string; synopsis: string; genre: string; screenplay: string; location: string; camera: string; lighting: string; subject: string };
+  seedreamConsent?: boolean;
   productName: string; productUrl: string; audience: string; benefit: string; offer: string; cta: string;
   productImages: string[]; scripts: AdScript[]; hooks: string[]; selectedScript: number;
   demographics: DemographicOptions; setting: string; tone: string; framework: string;
-  aspectRatio: string; mediaType: "image" | "video" | "motion" | "film"; imageStyle: string; imageEngine?: "gemini" | "flux"; customDirection: string;
+  aspectRatio: string; mediaType: "image" | "video" | "motion" | "film"; imageStyle: string; imageEngine?: "gemini" | "flux" | "seedream"; customDirection: string;
   motionDuration: 15 | 30; motionVoiceover: boolean;
   filmDuration: 60 | 180 | 300 | 600; filmScenes: FilmScenePlan[]; activeFilmId?: string | null;
   characterId?: string | null;

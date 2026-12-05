@@ -1,0 +1,5 @@
+export const NATURAL_REALISM = "Natural, photorealistic, richly detailed appearance. Preserve believable skin pores, fine hair, age-appropriate texture and true-to-life colors; use physically plausible lighting, contact shadows and reflections. Keep facial identity, eye alignment, teeth, limb lengths and body proportions consistent. Hands must have five correctly articulated fingers; avoid extra, missing, fused or distorted fingers, duplicated limbs, warped faces, waxy skin and excessive beauty retouching. Maintain believable clothing and object contact.";
+export const NATURAL_MOTION = "Use physically plausible, restrained human movement, stable anatomy and facial features across frames, consistent hands and object grip, natural blinking and lip motion, smooth camera movement and temporal continuity. Avoid flicker, face morphing, jitter, sliding feet, teleporting objects and body-part glitches.";
+export function enforceVisualQuality(prompt: string, motion = false) {
+  return [prompt, NATURAL_REALISM, motion ? NATURAL_MOTION : ""].filter(Boolean).join("\n");
+}
