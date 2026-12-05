@@ -27,8 +27,12 @@ async function sognoAccountHint(): Promise<string> {
     const premium = Number(balance?.data?.spark?.premiumCredit ?? 0);
     const spark = Number(balance?.data?.spark?.net ?? 0);
     if (!email && !username) return "";
-    const who = [email && `the connected Sogni account (${email})`, username && `username "${username}"`].filter(Boolean).join(", ");
-    return ` The connected Sogni account${who ? ` (${who})` : ""} holds ${premium} Premium Spark and ${spark} regular Spark. Buy Premium Spark on that account, or reconnect the studio to the Sogni account that holds it.`;
+    const who = [email, username && `username "${username}"`].filter(Boolean).join(", ");
+    const balances = `holds ${premium} Premium Spark and ${spark} regular Spark`;
+    const advice = premium > 0
+      ? `${balances}, so this refusal is not about a missing Premium Spark balance`
+      : `${balances}. Buy Premium Spark on that account, or reconnect the studio to the Sogni account that holds it`;
+    return ` The connected Sogni account${who ? ` (${who})` : ""} ${advice}.`;
   } catch {
     return "";
   }

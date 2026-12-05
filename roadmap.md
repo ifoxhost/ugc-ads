@@ -3,7 +3,7 @@
 - [x] Distinguish film/video forms from ad forms and apply natural-realism guidance; owner-session narrative planning and mobile/desktop forms verified.
 - [x] Add Seedream 5.5 Uncensored through Sogni with opt-in, reference support, durable jobs and status/error handling; catalog and real Premium Spark rejection verified.
 - [x] Save persistent project guidance and creation guidelines; 43 studio tests passed and owner-session four-scene narrative plan verified.
-- [ ] Verify a completed Seedream image: owner will buy Premium Spark on the connected Sogni account (quickprofessionals@gmail.com), then re-run the reference-image test; live 402 now names the account and its balances.
+- [x] Verify a completed Seedream image: the connected Sogni account (quickprofessionals@gmail.com) now holds 4500 Premium Spark, the reference-image job ran and completed, and the saved 1152x2048 PNG was checked for hands, text and warping. The earlier 402 was a stale balance reading, so account balances are read live before any shortage claim.
 - [ ] Copy the saved creation guidelines into the separate Project Settings → Instructions field: blocked because no settings-edit tool is available in this session.
 - [x] Add /pipeline with expandable scenes, durations, recorded/admin-bypass credits, status filters, and clip playback; film/video wizards on Create verified through generation review in the owner session, desktop/mobile layouts and 22 tests passed.
 - [x] Show completed Prism scene videos in the owner's Dashboard and Library; owner-session playback (15.08s), Library MP4 download, 911px/desktop layouts, and scene visibility tests verified.
