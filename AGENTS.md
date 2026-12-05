@@ -8,6 +8,9 @@
 - Reusable characters use owner-scoped records and private reference storage; resolve the selected character server-side and pass its signed reference images separately from product images to preserve identity without trusting client URLs.
 - Product Motion uses three FLUX frames and Shotstack motion finishing inside `ugc-studio`, with optional Kokoro narration; keep it separate from OmniHuman and music pipelines, and retain frame URLs, captions, timing, and render status in `ad_copy.motion`.
 - Long films use MiniMax H3 Prism through the Sogni connector, persist resumable scene state in `video_scenes.prompt`, charge one plan credit per accepted 15-second clip, and assemble native-audio clips with Shotstack.
+- Prism scene submissions carry a per-attempt idempotency key so a resumed scene starts a new render instead of replaying a dead job, while a crash before saving still reuses the accepted job; advance the attempt only when a scene is recorded as failed or cancelled.
+- Finished Prism clips and assembled films are downloaded with a short retry, and a clip whose address stays dead marks its scene failed with a new attempt so the next resume re-renders it rather than refetching an expired link forever.
+- Film assembly and renderer status checks pass the provider's own failure reason through to the user instead of replacing it with a generic retry hint, so billing and quota problems are visible.
 - Dashboard and Library display completed film scenes through `FilmClipGallery` and owner-filtered `useStudioAds` reads; keep clips separate from parent-ad bulk deletion to preserve resumable film state.
 - The video pipeline composes owner-filtered ads and scene rows from useStudioAds; show recorded charges or admin bypass separately from planned credit estimates to avoid inventing billing history.
 - Create wizard modes reuse StudioWorkspace validation and generation actions, selected by query parameters, so guided and standard creation cannot diverge.

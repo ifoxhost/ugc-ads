@@ -11,6 +11,7 @@ interface FilmSceneState {
   workflowId?: string | null;
   videoUrl?: string | null;
   error?: string | null;
+  attempt?: number;
 }
 
 function sceneState(scene: { prompt: unknown }): FilmSceneState {
@@ -46,11 +47,27 @@ async function saveAd(sb: SupabaseClient, adId: string, adCopy: Record<string, u
   if (error) throw new Error("Could not save film progress. Your completed clips remain stored.");
 }
 
+export async function downloadVideo(url: string, label: string, attempts = 3, delayMs = 2000): Promise<Uint8Array> {
+  let lastError = "unknown error";
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) lastError = `HTTP ${response.status}`;
+      else {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (bytes.length >= 1024) return bytes;
+        lastError = "the file was empty or incomplete";
+      }
+    } catch {
+      lastError = "the file could not be reached";
+    }
+    if (attempt + 1 < attempts) await new Promise(resolve => setTimeout(resolve, delayMs * (attempt + 1)));
+  }
+  throw new Error(`${label} could not be downloaded (${lastError}).`);
+}
+
 async function saveFinalFilm(sb: SupabaseClient, userId: string, ad: { id: string }, copy: Record<string, unknown>, videoUrl: string, duration: number) {
-  const response = await fetch(videoUrl);
-  if (!response.ok) throw new Error("The assembled film could not be downloaded. Resume to retry the final download.");
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length < 1024) throw new Error("The assembled film was empty or incomplete. Resume to retry.");
+  const bytes = await downloadVideo(videoUrl, "The assembled film");
   const path = `${userId}/film-${ad.id}-final.mp4`;
   const { error: uploadError } = await sb.storage.from("ugc-generated").upload(path, bytes, { contentType: "video/mp4", upsert: true });
   if (uploadError) throw new Error("The assembled film could not be saved. Resume to retry.");
@@ -93,8 +110,9 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
     let result;
     try {
       result = await checkMotionRender(shotstackKey, String(film.renderId), Number(film.durationSec || 60));
-    } catch {
-      throw new Error("The film assembler could not be reached. Completed Prism clips are preserved; resume to retry.");
+    } catch (error) {
+      const message = error instanceof Error && error.message ? error.message : "The film assembler could not be reached.";
+      throw new Error(`The film assembler could not be reached: ${message} Completed Prism clips are preserved; resume to retry.`);
     }
     if (result.state === "running") return { adId, status: "processing", stage: "Assembling the final film", scenes: publicScenes(scenes) };
     if (result.state === "failed") {
@@ -102,8 +120,15 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
       await saveAd(sb, adId, { ...copy, film: { ...film, state: "failed", renderId: null, error }, pipelineStage: "failed", error }, { status: "failed" });
       return { adId, status: "failed", error, scenes: publicScenes(scenes) };
     }
-    const videoUrl = await saveFinalFilm(sb, userId, ad, copy, result.videoUrl, result.duration || Number(film.durationSec || 60));
-    return { adId, status: "completed", videoUrl, scenes: publicScenes(scenes) };
+    let finalUrl: string;
+    try {
+      finalUrl = await saveFinalFilm(sb, userId, ad, copy, result.videoUrl, result.duration || Number(film.durationSec || 60));
+    } catch (downloadError) {
+      const message = downloadError instanceof Error ? downloadError.message : "The assembled film could not be downloaded.";
+      await saveAd(sb, adId, { ...copy, film: { ...film, state: "failed", renderId: null, error: message }, pipelineStage: "failed", error: message }, { status: "failed" });
+      return { adId, status: "failed", error: `${message} Resume to re-assemble the film.`, scenes: publicScenes(scenes) };
+    }
+    return { adId, status: "completed", videoUrl: finalUrl, scenes: publicScenes(scenes) };
   }
 
   const active = scenes.find(scene => sceneState(scene).status === "rendering" && sceneState(scene).workflowId);
@@ -116,16 +141,23 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
       return { adId, status: "processing", stage, scenes: publicScenes(scenes) };
     }
     if (result.state === "failed") {
-      const failedState = { ...state, status: "failed", error: result.error };
+      const failedState = { ...state, status: "failed", error: result.error, attempt: Math.max(0, Math.floor(Number(state.attempt || 0))) + 1 };
       await sb.from("video_scenes").update({ prompt: failedState, error_message: result.error }).eq("id", active.id);
       await saveAd(sb, adId, { ...copy, film: { ...film, state: "failed", error: result.error }, pipelineStage: "failed", error: result.error }, { status: "failed" });
       const refreshed = scenes.map(scene => scene.id === active.id ? { ...scene, prompt: failedState } : scene);
       return { adId, status: "failed", error: result.error, scenes: publicScenes(refreshed) };
     }
-    const response = await fetch(result.videoUrl);
-    if (!response.ok) throw new Error(`Prism scene ${active.index + 1} could not be downloaded. Resume to retry.`);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.length < 1024) throw new Error(`Prism scene ${active.index + 1} returned an incomplete video. Resume to retry.`);
+    let bytes: Uint8Array;
+    try {
+      bytes = await downloadVideo(result.videoUrl, `Prism scene ${active.index + 1}`);
+    } catch (downloadError) {
+      const message = downloadError instanceof Error ? downloadError.message : `Prism scene ${active.index + 1} could not be downloaded.`;
+      const expiredState = { ...state, status: "failed", error: message, attempt: Math.max(0, Math.floor(Number(state.attempt || 0))) + 1 };
+      await sb.from("video_scenes").update({ prompt: expiredState, error_message: message }).eq("id", active.id);
+      await saveAd(sb, adId, { ...copy, film: { ...film, state: "failed", error: message }, pipelineStage: "failed", error: message }, { status: "failed" });
+      const refreshed = scenes.map(scene => scene.id === active.id ? { ...scene, prompt: expiredState } : scene);
+      return { adId, status: "failed", error: `${message} Resume to re-render this scene.`, scenes: publicScenes(refreshed) };
+    }
     const path = `${userId}/film-${adId}-scene-${active.index + 1}.mp4`;
     const { error: uploadError } = await sb.storage.from("ugc-generated").upload(path, bytes, { contentType: "video/mp4", upsert: true });
     if (uploadError) throw new Error(`Prism scene ${active.index + 1} could not be saved. Resume to retry.`);
@@ -165,8 +197,9 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
       duration: Number(state.duration || PRISM_CLIP_SECONDS),
       imageUrls: referenceImages,
       aspectRatio: String(draft.aspectRatio || ad.aspect_ratio || "16:9"),
+      attempt: Math.max(0, Math.floor(Number(state.attempt || 0))),
     });
-    const renderingState = { ...state, status: "rendering", workflowId: job.workflowId, error: null };
+    const renderingState = { ...state, status: "rendering", workflowId: job.workflowId, error: null, attempt: Math.max(0, Math.floor(Number(state.attempt || 0))) };
     const { error: renderingSaveError } = await sb.from("video_scenes").update({ prompt: renderingState, error_message: null }).eq("id", next.id);
     if (renderingSaveError) throw new Error("The Prism job was accepted but could not be recorded. Resume uses the same idempotent job before charging again.");
     if (!admin) {
@@ -174,7 +207,7 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
       if (creditError || charged !== true) {
         await cancelPrismClip(job.workflowId);
         const error = "No plan credits remain. The new Prism clip was cancelled and completed scenes are preserved.";
-        const failedState = { ...renderingState, status: "failed", error };
+        const failedState = { ...renderingState, status: "failed", error, attempt: Math.max(0, Math.floor(Number(renderingState.attempt || 0))) + 1 };
         await sb.from("video_scenes").update({ prompt: failedState, error_message: error }).eq("id", next.id);
         await saveAd(sb, adId, { ...copy, film: { ...film, state: "failed", error }, pipelineStage: "failed", error }, { status: "failed" });
         return { adId, status: "failed", error, scenes: publicScenes(scenes.map(scene => scene.id === next.id ? { ...scene, prompt: failedState } : scene)) };

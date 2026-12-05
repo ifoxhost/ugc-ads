@@ -16,6 +16,24 @@ function safeProviderText(input: string): string {
   return text.replace(/(Bearer|Key)\s+[A-Za-z0-9_\-:.]+/gi, "$1 [REDACTED]").slice(0, 800);
 }
 
+async function sognoAccountHint(): Promise<string> {
+  try {
+    const [me, balance] = await Promise.all([
+      sogniRequest("/v2/account/me", {}, "Sogni account").catch(() => null),
+      sogniRequest("/v4/account/balance", {}, "Sogni account").catch(() => null),
+    ]);
+    const email = String(me?.data?.currentEmail || "").trim();
+    const username = String(me?.data?.username || "").trim();
+    const premium = Number(balance?.data?.spark?.premiumCredit ?? 0);
+    const spark = Number(balance?.data?.spark?.net ?? 0);
+    if (!email && !username) return "";
+    const who = [email && `the connected Sogni account (${email})`, username && `username "${username}"`].filter(Boolean).join(", ");
+    return ` The connected Sogni account${who ? ` (${who})` : ""} holds ${premium} Premium Spark and ${spark} regular Spark. Buy Premium Spark on that account, or reconnect the studio to the Sogni account that holds it.`;
+  } catch {
+    return "";
+  }
+}
+
 export async function sogniRequest(path: string, init: RequestInit = {}, model = "Prism") {
   if (!sogniConfigured()) throw new Error(`${model} is not connected. Connect Sogni and try again; no plan credit was charged.`);
   const response = await fetch(`${SOGNI_GATEWAY}${path}`, {
@@ -33,11 +51,20 @@ export async function sogniRequest(path: string, init: RequestInit = {}, model =
     console.error("Sogni Prism request failed", { status: response.status, body: safe });
     let providerMessage = "";
     try { providerMessage = JSON.parse(text)?.message || ""; } catch { /* response was not JSON */ }
-    if (response.status === 402 || response.status === 403) { const error = new Error(safeProviderText(providerMessage) || `Sogni could not start ${model}. Check the Sogni plan, Premium Spark balance or required consent; no new plan credit was charged.`); Object.assign(error,{statusCode:response.status}); throw error; }
+    if (response.status === 402 || response.status === 403) {
+      const base = safeProviderText(providerMessage) || `Sogni could not start ${model}. Check the Sogni plan, Premium Spark balance or required consent; no new plan credit was charged.`;
+      const hint = /premium spark|vendor model/i.test(base) ? await sognoAccountHint() : "";
+      const error = new Error(`${base}${hint} No plan credit was charged.`);
+      Object.assign(error,{statusCode:response.status}); throw error;
+    }
     if (response.status === 429) throw new Error("Sogni is rate-limiting new clips. Wait a moment, then resume the film; completed clips are preserved.");
     throw new Error(safeProviderText(providerMessage) || `Sogni Prism request failed (${response.status}).`);
   }
   return text ? JSON.parse(text) : {};
+}
+
+export function prismIdempotencyKey(adId: string, sceneIndex: number, attempt = 0): string {
+  return `ugc-film-${adId}-scene-${sceneIndex}-attempt-${Math.max(0, Math.floor(Number(attempt || 0)))}`;
 }
 
 export async function submitPrismClip(options: {
@@ -47,13 +74,15 @@ export async function submitPrismClip(options: {
   duration: number;
   imageUrls: string[];
   aspectRatio: string;
+  attempt?: number;
 }): Promise<{ workflowId: string }> {
   const references = options.imageUrls.slice(0, 9);
   if (!references.length) throw new Error("Prism needs at least one product or character reference image.");
   const dimensions = prismDimensions(options.aspectRatio);
+  const attempt = Math.max(0, Math.floor(Number(options.attempt || 0)));
   const payload = await sogniRequest("/v1/creative-agent/workflows", {
     method: "POST",
-    headers: { "Idempotency-Key": `ugc-film-${options.adId}-scene-${options.sceneIndex}` },
+    headers: { "Idempotency-Key": prismIdempotencyKey(options.adId, options.sceneIndex, attempt) },
     body: JSON.stringify({
       input: {
         title: `UGC long film ${options.adId} · scene ${options.sceneIndex + 1}`,

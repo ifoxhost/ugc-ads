@@ -73,7 +73,8 @@ export function buildFilmEdit(clips: FilmClip[], aspectRatio: string) {
 export async function submitFilmAssembly(apiKey: string, edit: unknown): Promise<{ renderId: string }> {
   try {
     return await submitMotionRender(apiKey, edit);
-  } catch {
-    throw new Error("The completed Prism clips are saved, but final film assembly could not start. Resume the film to retry assembly.");
+  } catch (error) {
+    const message = error instanceof Error && error.message ? error.message : "The motion renderer could not start the final assembly.";
+    throw new Error(`The completed Prism clips are saved, but final film assembly could not start: ${message} Resume the film to retry assembly.`);
   }
 }

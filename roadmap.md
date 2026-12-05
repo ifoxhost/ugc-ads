@@ -3,14 +3,15 @@
 - [x] Distinguish film/video forms from ad forms and apply natural-realism guidance; owner-session narrative planning and mobile/desktop forms verified.
 - [x] Add Seedream 5.5 Uncensored through Sogni with opt-in, reference support, durable jobs and status/error handling; catalog and real Premium Spark rejection verified.
 - [x] Save persistent project guidance and creation guidelines; 43 studio tests passed and owner-session four-scene narrative plan verified.
-- [ ] Verify a completed Seedream image: blocked by Sogni Premium Spark requirement (live HTTP 402); external likeness consent may also be required.
+- [ ] Verify a completed Seedream image: owner will buy Premium Spark on the connected Sogni account (quickprofessionals@gmail.com), then re-run the reference-image test; live 402 now names the account and its balances.
 - [ ] Copy the saved creation guidelines into the separate Project Settings → Instructions field: blocked because no settings-edit tool is available in this session.
 - [x] Add /pipeline with expandable scenes, durations, recorded/admin-bypass credits, status filters, and clip playback; film/video wizards on Create verified through generation review in the owner session, desktop/mobile layouts and 22 tests passed.
 - [x] Show completed Prism scene videos in the owner's Dashboard and Library; owner-session playback (15.08s), Library MP4 download, 911px/desktop layouts, and scene visibility tests verified.
 - [x] Disable registration and restrict sign-in to admin@songdoe.com without exposing owner credentials.
 - [x] Add long films up to 10 minutes using MiniMax H3 Prism reference-to-video clips, native audio, scene progress, and final assembly.
 - [x] Verify owner-only entry, film timing/credit rules, provider configuration, real AI planning, and the signed-in studio flow.
-- [ ] Complete the approved one-minute Prism test film and final MP4 playback check: scene 1 completed and saved; scene 2 blocked by Sogni's MiniMax H3 trial limit (6 videos per UTC day). Resume after the daily reset or paid Unlimited activation; final assembly and playback remain unverified.
+- [ ] Complete the approved one-minute Prism test film and final MP4 playback check: all four Prism clips are rendered and saved; final assembly is blocked by the Shotstack renderer's empty credit balance (HTTP 402 INSUFFICIENT_CREDITS). Top up Shotstack, then resume the film.
+- [x] Fix film resume replaying a dead Sogni job: each attempt gets its own idempotency key while a crash-before-save retry still reuses one; 4 new tests passed and scene 2 started on a fresh job.
 - [x] Add private reusable characters with 1–3 reference photos, selection, and generation conditioning.
 - [x] Verify character limits, signed-in save/reuse/edit/delete, and generation reference delivery with a completed image ad.
 - [x] Replace public branding, homepage, FAQ, pricing wording, and metadata.
