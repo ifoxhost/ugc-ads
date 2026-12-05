@@ -1,6 +1,6 @@
 import BrandMark from "@/components/ugc/BrandMark";
 import { useState, useEffect } from "react";
-import { Library, HelpCircle, User, Home, Wand2, LogIn, Shield, LayoutDashboard, Trash2, Sparkles } from "lucide-react";
+import { Library, HelpCircle, User, Home, Wand2, LogIn, Shield, LayoutDashboard, Trash2, Sparkles, Clapperboard } from "lucide-react";
 import { NavLink, useNavigate, useLocation } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -54,6 +54,7 @@ const Sidebar = () => {
     { to: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
     { to: "/create", icon: Wand2, label: "Create" },
     { to: "/library", icon: Library, label: "Library" },
+    { to: "/pipeline", icon: Clapperboard, label: "Film Pipeline" },
     { to: "/trash", icon: Trash2, label: "Trash" },
     { to: "/help", icon: HelpCircle, label: "Help" },
     { to: "/account", icon: User, label: "Account" },
@@ -63,6 +64,7 @@ const Sidebar = () => {
     { to: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
     { to: "/create", icon: Wand2, label: "Create" },
     { to: "/library", icon: Library, label: "Library" },
+    { to: "/pipeline", icon: Clapperboard, label: "Film Pipeline" },
     { to: "/trash", icon: Trash2, label: "Trash" },
     { to: "/help", icon: HelpCircle, label: "Help" },
     { to: "/account", icon: User, label: "Account" },
@@ -176,10 +178,11 @@ const Sidebar = () => {
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 flex flex-col gap-6">
+      <nav className="flex-1 flex flex-col gap-2 overflow-y-auto">
         {navItems.map((item) => (
           <NavLink
             key={item.to}
+            aria-label={item.label}
             to={item.to}
             className={({ isActive }) =>
               cn(

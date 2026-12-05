@@ -1,4 +1,5 @@
 # UGC Ads Studio
+- [x] Add /pipeline with expandable scenes, durations, recorded/admin-bypass credits, status filters, and clip playback; film/video wizards on Create verified through generation review in the owner session, desktop/mobile layouts and 22 tests passed.
 - [x] Show completed Prism scene videos in the owner's Dashboard and Library; owner-session playback (15.08s), Library MP4 download, 911px/desktop layouts, and scene visibility tests verified.
 - [x] Disable registration and restrict sign-in to admin@songdoe.com without exposing owner credentials.
 - [x] Add long films up to 10 minutes using MiniMax H3 Prism reference-to-video clips, native audio, scene progress, and final assembly.
