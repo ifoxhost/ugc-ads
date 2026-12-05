@@ -7,6 +7,12 @@ test("film and screenplay planning selects the requested Sogni abliterated Qwen 
   expect(request.response_format).toEqual({type:"json_object"});
   expect(request.messages[1].content).toBe("A journey");
 });
+test("planning disables Sogni's automatic prompt assistant and media execution", () => {
+  const request = planningRequest("Draft fresh from the brief", "A journey", {type:"object"});
+  expect(request.sogni_tools).toBe(false);
+  expect(request.sogni_tool_execution).toBe(false);
+  expect(request.tool_choice).toBe("none");
+});
 test("completed Sogni scene plans remain editable structured data", () => {
   expect(parsePlanningCompletion({choices:[{finish_reason:"stop",message:{content:'{"scenes":[{"prompt":"Walk home"}]}'}}]})).toEqual({scenes:[{prompt:"Walk home"}]});
 });

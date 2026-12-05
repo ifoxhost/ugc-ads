@@ -10,6 +10,11 @@ export function planningRequest(instructions: string, brief: string, schema: unk
   return {
     model: SOGNI_PLANNING_MODEL,
     stream: true,
+    // Sogni injects creative assistant tools even without a caller tools array.
+    // Planning must stay text-only: never enhance prompts or auto-render media.
+    sogni_tools: false,
+    sogni_tool_execution: false,
+    tool_choice: "none",
     max_tokens: 24000,
     response_format: { type: "json_object" },
     messages: [
