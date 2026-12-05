@@ -148,3 +148,27 @@ All colors MUST be HSL.
 .ugc-hero-shade { background: linear-gradient(90deg, hsl(var(--background) / .82), hsl(var(--background) / .08) 72%); }
 @media (max-width: 640px) { .ugc-home-hero { min-height: 680px; } .ugc-hero-shade { background: hsl(var(--background) / .66); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
+
+/* Reference-matched fine-tune palette, scoped to the LoRA panel. */
+.h3-lora-panel {
+  --background: 195 12% 6%;
+  --foreground: 0 0% 96%;
+  --primary: 240 95% 68%;
+  --secondary: 195 9% 14%;
+  --muted-foreground: 195 4% 58%;
+  --input: 205 10% 24%;
+  --border: 195 9% 14%;
+  --ring: 240 95% 68%;
+  font-family: Arial, sans-serif;
+}
+.h3-lora-panel input[type="number"] { appearance: textfield; }
+.h3-lora-panel input::-webkit-inner-spin-button,
+.h3-lora-panel input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.h3-lora-slider > span:first-child { height: 6px; }
+.h3-lora-slider [role="slider"] {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  background: hsl(var(--foreground));
+}
+.h3-lora-list { scrollbar-width: thin; scrollbar-color: hsl(var(--muted-foreground)) hsl(var(--background)); }
