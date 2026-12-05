@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { planningRequest, parsePlanningCompletion } from "../../../supabase/functions/_shared/sogni-planning";
+import { planningRequest, parsePlanningCompletion, collectPlanningStream } from "../../../supabase/functions/_shared/sogni-planning";
 
 test("film and screenplay planning selects the requested Sogni abliterated Qwen model", () => {
   const request = planningRequest("Plan scenes", "A journey", {type:"object"});
@@ -21,4 +21,8 @@ test("Sogni refusals and malformed output still fail safely", () => {
   expect(() => parsePlanningCompletion({choices:[{finish_reason:"stop",message:{refusal:"Declined"}}]})).toThrow("Sogni declined");
   expect(() => parsePlanningCompletion({choices:[{finish_reason:"stop",message:{content:"I'm sorry, I cannot assist."}}]})).toThrow("provider declined");
   expect(() => parsePlanningCompletion({choices:[{finish_reason:"stop",message:{content:"not JSON"}}]})).toThrow("empty or invalid");
+});test("streamed Sogni plans are rebuilt into a complete structured result", () => {
+  const raw = 'data: {"choices":[{"delta":{"content":"{\\"screenplay\\":"},"finish_reason":null}]}\n\ndata: {"choices":[{"delta":{"content":"\\"Home\\"}"},"finish_reason":null}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n';
+  expect(parsePlanningCompletion(collectPlanningStream(raw))).toEqual({screenplay:"Home"});
+  expect(() => parsePlanningCompletion(collectPlanningStream('data: {"choices":[{"delta":{"content":"{"}}]}\n'))).toThrow("did not finish");
 });
