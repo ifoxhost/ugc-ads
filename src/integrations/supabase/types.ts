@@ -20,21 +20,22 @@ export type Database = {
           key: string
           updated_at: string
           updated_by: string | null
-          value: Json
+          value: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           description?: string | null
           key: string
           updated_at?: string
           updated_by?: string | null
-          value: Json
+          value: NonNullable<Json>
         }
         Update: {
           description?: string | null
           key?: string
           updated_at?: string
           updated_by?: string | null
-          value?: Json
+          value?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -53,6 +54,7 @@ export type Database = {
           voice_name: string
           voice_script: string
         }
+        ComputedFields: never
         Insert: {
           completed_at?: string | null
           created_at?: string
@@ -94,6 +96,7 @@ export type Database = {
           last_attempt_at: string
           locked_until: string | null
         }
+        ComputedFields: never
         Insert: {
           attempt_count?: number
           created_at?: string
@@ -132,6 +135,7 @@ export type Database = {
           success: boolean
           triggered_by: string
         }
+        ComputedFields: never
         Insert: {
           error_message?: string | null
           finished_at?: string | null
@@ -187,6 +191,7 @@ export type Database = {
           video_status: string | null
           video_task_id: string | null
         }
+        ComputedFields: never
         Insert: {
           ad_copy?: Json | null
           aspect_ratio?: string | null
@@ -245,6 +250,7 @@ export type Database = {
           status: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           completed_at?: string | null
           created_at?: string
@@ -282,6 +288,7 @@ export type Database = {
           video_status_emails: boolean
           weekly_digest: boolean
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           feature_announcements?: boolean
@@ -320,6 +327,7 @@ export type Database = {
           url: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           body?: string | null
           created_at?: string
@@ -353,6 +361,7 @@ export type Database = {
           id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           created_at?: string
@@ -381,6 +390,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           auth: string
           created_at?: string
@@ -417,6 +427,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           amount: number
           created_at?: string
@@ -461,6 +472,7 @@ export type Database = {
           subscription_id: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           amount: number
           created_at?: string
@@ -502,6 +514,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -535,20 +548,21 @@ export type Database = {
           error_message: string | null
           id: string
           processed_at: string | null
-          request_data: Json
+          request_data: NonNullable<Json>
           result_url: string | null
           retry_count: number
           status: string
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           email: string
           error_message?: string | null
           id?: string
           processed_at?: string | null
-          request_data: Json
+          request_data: NonNullable<Json>
           result_url?: string | null
           retry_count?: number
           status?: string
@@ -561,7 +575,7 @@ export type Database = {
           error_message?: string | null
           id?: string
           processed_at?: string | null
-          request_data?: Json
+          request_data?: NonNullable<Json>
           result_url?: string | null
           retry_count?: number
           status?: string
@@ -579,6 +593,7 @@ export type Database = {
           prompt: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           demographics?: Json | null
@@ -604,6 +619,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           id?: string
@@ -633,6 +649,7 @@ export type Database = {
           session_token: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           browser?: string | null
           created_at?: string
@@ -676,6 +693,7 @@ export type Database = {
           user_id: string
           video_description: string
         }
+        ComputedFields: never
         Insert: {
           completed_at?: string | null
           created_at?: string
@@ -715,12 +733,13 @@ export type Database = {
           index: number
           locked: boolean
           lyric_lines: string[]
-          prompt: Json
+          prompt: NonNullable<Json>
           regen_count: number
           start_sec: number
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           ad_id: string
           created_at?: string
@@ -733,7 +752,7 @@ export type Database = {
           index: number
           locked?: boolean
           lyric_lines?: string[]
-          prompt?: Json
+          prompt?: NonNullable<Json>
           regen_count?: number
           start_sec?: number
           updated_at?: string
@@ -751,7 +770,7 @@ export type Database = {
           index?: number
           locked?: boolean
           lyric_lines?: string[]
-          prompt?: Json
+          prompt?: NonNullable<Json>
           regen_count?: number
           start_sec?: number
           updated_at?: string
@@ -764,7 +783,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      cleanup_old_rate_limits: { Args: never; Returns: undefined }
+      cleanup_old_rate_limits: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
       consume_credit: {
         Args: { _amount?: number; _user_id: string }
         Returns: boolean
