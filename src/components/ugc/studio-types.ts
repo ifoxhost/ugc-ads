@@ -16,6 +16,7 @@ export interface StudioDraft {
   filmDuration: 60 | 180 | 300 | 600; filmScenes: FilmScenePlan[]; activeFilmId?: string | null;
   characterId?: string | null;
   storyboardId?: string | null;
+  refreshSceneImages?: boolean;
   storyboardScene?: number;
   characterSnapshot?: { id: string; name: string; imagePaths: string[] };
 }

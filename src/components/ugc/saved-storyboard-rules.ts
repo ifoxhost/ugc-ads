@@ -1,4 +1,8 @@
-import { createStudioDraft, scriptText, type FilmSceneStatus, type StudioAd, type StudioDraft } from "./studio-types";
+import { createStudioDraft, scriptText, type FilmScenePlan, type FilmSceneStatus, type StudioAd, type StudioDraft } from "./studio-types";
+
+export function rebuiltScenePlan(draft: StudioDraft, plans: FilmScenePlan[]): StudioDraft {
+  return { ...draft, filmScenes: plans.map(({ prompt, duration }) => ({ prompt, duration })), storyboardId: null, activeFilmId: null, refreshSceneImages: draft.filmScenes.length > 0 };
+}
 
 type SceneRow = { id: string; index: number; prompt: unknown; image_url?: string | null };
 export function savedStoryboard(ad: StudioAd, rows: SceneRow[]): { draft: StudioDraft; scenes: FilmSceneStatus[] } {

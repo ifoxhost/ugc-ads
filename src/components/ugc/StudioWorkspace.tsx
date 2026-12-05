@@ -27,6 +27,7 @@ import NameUploadedCharactersDialog, { type UploadedCharacterPhoto } from "./Nam
 import FilmPlanner from "./FilmPlanner";
 import FilmProgress from "./FilmProgress";
 import StoryboardEditor from "./StoryboardEditor";
+import { rebuiltScenePlan } from "./saved-storyboard-rules";
 import type { FilmSceneStatus } from "./studio-types";
 const steps = [{name:"Product & offer",icon:Package},{name:"Script & hooks",icon:FileText},{name:"Creator & setting",icon:Users},{name:"Generate & preview",icon:Video}];
 export default function StudioWorkspace() {
@@ -81,7 +82,7 @@ export default function StudioWorkspace() {
    const {data,error}=await supabase.functions.invoke("ugc-studio",{body:{action,draft}});if(error||data?.error)throw new Error(await functionError(error,data));
    if(action==="scripts"&&cinematic){setDraft(d=>({...d,cinema:{...createCinemaBrief(),...d.cinema,screenplay:data.screenplay}}));toast.success("Screenplay ready");}
    else if(action==="scripts"){setDraft(d=>({...d,scripts:applyScriptRegeneration(d.scripts,data.scripts,d.selectedScript),hooks:data.hooks}));toast.success("Three scripts and five hooks ready");}
-   else if(action==="film-plan"){setDraft(d=>({...d,filmScenes:data.scenes,storyboardId:null,activeFilmId:null}));toast.success(`${data.scenes.length} editable Prism scenes are ready`);}
+   else if(action==="film-plan"){setDraft(d=>rebuiltScenePlan(d,data.scenes));toast.success(`${data.scenes.length} editable Prism scenes are ready`);}
    else if(data.imageJob){if(action!=="reference-image")setJobId(data.adId);setImagePending(true);toast.info("Seedream image queued");await refresh();void pollImage(data.adId,action==="reference-image");}
    else if(data.status==="processing"||data.status==="awaiting_assembly"){
     setJobId(data.adId);if(action==="film"){setDraft(d=>({...d,activeFilmId:data.adId}));setFilmScenes(data.scenes||[]);setFilmStage(data.stage||"Prism is rendering");}
