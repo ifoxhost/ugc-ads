@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@4";
-import { advanceFilm } from "./film-runner.ts";
+import { advanceFilm, resumeFilm } from "./film-runner.ts";
 import { storyboardFramePath, storyboardStartFrame } from "./storyboard-rules.ts";
 import { mp4MovieDuration, validateH3Loras } from "./h3-scene-rules.ts";
 import { loadH3Loras } from "./sogni-prism.ts";
@@ -25,6 +25,7 @@ async function handleStoryboardUnlocked(sb: SupabaseClient, userId: string, body
   if (input.action === "storyboard-status") {
     if (ad.status === "completed") return { adId: ad.id, status: "completed", scenes: scenes.map(s => ({ ...s.prompt, prompt: s.prompt.text, index: s.index, id: s.id })) };
     const batch = copy.film.videoBatch;
+    if (ad.status === "failed" && scenes.some(s => s.prompt.error?.includes("Sogni paused this scene"))) return { ...await advanceFilm(sb, userId, ad.id), batch };
     const rendering = scenes.some(s => s.prompt.status === "rendering");
     return { adId: ad.id, batch, stage: copy.pipelineStage, error: copy.film.error || null, status: ad.status === "failed" ? "failed" : rendering || ["running", "stopping"].includes(batch?.state) ? "processing" : scenes.every(s => s.prompt.status === "done") ? "awaiting_assembly" : "storyboard_review", scenes: scenes.map(s => ({ ...s.prompt, prompt: s.prompt.text, index: s.index, id: s.id })) };
   }
@@ -96,6 +97,10 @@ async function handleStoryboardUnlocked(sb: SupabaseClient, userId: string, body
   const previous = scenes.find(s => s.index === scene.index - 1);
   storyboardStartFrame({ ...state, index: scene.index }, previous ? { ...previous.prompt, index: previous.index } : undefined);
   if (state.failureCode === "SOGNI_OUTPUT_WITHHELD") throw new Error(state.error || "The provider withheld this scene. Change the scene before starting a new request.");
+  if (state.workflowId && (state.providerPaused || state.error?.includes("Sogni paused this scene"))) {
+    if (fromWorker) throw new Error(state.error || "This scene is paused. Resume explicitly before continuing the batch.");
+    return resumeFilm(sb, userId, ad.id, true);
+  }
   const updated = { ...state, status: "pending", workflowId: null, error: null, endFrameUrl: null, versions: [...(state.versions || []), ...(state.status === "done" && state.videoUrl ? [state.videoUrl] : [])], attempt: Number(state.attempt || 0) + (state.status === "done" ? 1 : 0) };
   const queuedCopy = { ...copy, error: null, film: { ...copy.film, backgroundEnabled: true, ...(fromWorker && copy.film.videoBatch ? { videoBatch: { ...copy.film.videoBatch, nextIndex: scene.index + 1 } } : {}), selectedScene: scene.index, state: "queued", error: null } };
   const { data: claimed, error: claimError } = await sb.rpc("queue_storyboard_scene", { _ad_id: ad.id, _user_id: userId, _scene_id: scene.id, _copy: queuedCopy, _prompt: updated });

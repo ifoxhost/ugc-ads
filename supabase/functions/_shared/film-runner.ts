@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { filmCreditCost, PRISM_CLIP_SECONDS, PRISM_MODEL_ID, validateFilmPlan } from "./long-film.ts";
-import { cancelPrismClip, checkPrismClip, renewSogniResultUrl, submitPrismClip, submitStoryboardClip } from "./sogni-prism.ts";
+import { cancelPrismClip, checkPrismClip, resumePrismCapacityPause, renewSogniResultUrl, submitPrismClip, submitStoryboardClip } from "./sogni-prism.ts";
 import { storyboardStartFrame } from "./storyboard-rules.ts";
 import { SOGNI_OUTPUT_WITHHELD } from "./sogni-result-rules.ts";
 import { referenceVideoDurationValid, type H3SceneSettings } from "./h3-scene-rules.ts";
@@ -16,6 +16,7 @@ interface FilmSceneState extends H3SceneSettings {
   error?: string | null;
   attempt?: number;
   failureCode?: string | null;
+  providerPaused?: boolean;
   downloadExhausted?: boolean;
   startImageUrl?: string | null;
   endFrameUrl?: string | null;
@@ -110,6 +111,20 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
   if (ad.status === "completed") return { adId, status: "completed", videoUrl: ad.generated_video_url, scenes: publicScenes(scenes) };
 
   const active = scenes.find(scene => sceneState(scene).status === "rendering" && sceneState(scene).workflowId);
+  if (ad.status === "failed" && !active) {
+    const failed = scenes.find(scene => sceneState(scene).status === "failed");
+    const state = failed ? sceneState(failed) : null;
+    if (failed && state?.workflowId && state.error?.includes("Sogni paused this scene")) {
+      const result = await checkPrismClip(state.workflowId);
+      if (result.state === "failed") {
+        const corrected = { ...state, error: result.error, failureCode: result.code || null, providerPaused: Boolean(result.paused) };
+        await sb.from("video_scenes").update({ prompt: corrected, error_message: result.error }).eq("id", failed.id);
+        await saveAd(sb, adId, { ...copy, error: result.error, film: { ...film, error: result.error } }, { status: "failed" });
+        return { adId, status: "failed", error: result.error, scenes: publicScenes(scenes.map(scene => scene.id === failed.id ? { ...scene, prompt: corrected } : scene)) };
+      }
+    }
+    return { adId, status: "failed", error: state?.error || film.error || copy.error, scenes: publicScenes(scenes) };
+  }
   if (active) {
     const state = sceneState(active);
     const result = await checkPrismClip(String(state.workflowId));
@@ -119,7 +134,7 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
       return { adId, status: "processing", stage, scenes: publicScenes(scenes) };
     }
     if (result.state === "failed") {
-      const failedState = { ...state, status: "failed", error: result.error, failureCode: result.code || null, attempt: Math.max(0, Math.floor(Number(state.attempt || 0))) + 1 };
+      const failedState = { ...state, status: "failed", error: result.error, failureCode: result.code || null, providerPaused: Boolean(result.paused), attempt: Math.max(0, Math.floor(Number(state.attempt || 0))) + (result.paused ? 0 : 1) };
       await sb.from("video_scenes").update({ prompt: failedState, error_message: result.error }).eq("id", active.id);
       await saveAd(sb, adId, { ...copy, film: { ...film, ...(film.storyboard ? { selectedScene: null } : {}), state: "failed", error: result.error }, pipelineStage: "failed", error: result.error }, { status: "failed" });
       const refreshed = scenes.map(scene => scene.id === active.id ? { ...scene, prompt: failedState } : scene);
@@ -236,6 +251,21 @@ export async function resumeFilm(sb: SupabaseClient, userId: string, adId: strin
     const state = sceneState(failed);
     if (state.failureCode === SOGNI_OUTPUT_WITHHELD) return { adId, status: "failed", error: state.error, scenes: publicScenes(scenes) };
     let recoverExisting = false;
+    // Pauses are accepted jobs, not failed renders. Also recover historical generic pauses.
+    if (state.workflowId && (state.providerPaused || state.error?.includes("Sogni paused this scene"))) {
+      let existing = await checkPrismClip(state.workflowId);
+      if (existing.state === "failed" && existing.paused && existing.code === "SOGNI_PERMISSION_REQUIRED" && /daily fair-use capacity/i.test(existing.error)) {
+        await resumePrismCapacityPause(state.workflowId);
+        existing = await checkPrismClip(state.workflowId);
+      }
+      if (existing.state === "failed") {
+        const blocked = { ...state, providerPaused: Boolean(existing.paused), failureCode: existing.code || null, error: existing.error };
+        await sb.from("video_scenes").update({ prompt: blocked, error_message: existing.error }).eq("id", failed.id);
+        await saveAd(sb, adId, { ...copy, error: existing.error, film: { ...copy.film, error: existing.error } }, { status: "failed" });
+        return { adId, status: "failed", error: existing.error, scenes: publicScenes(scenes.map(scene => scene.id === failed.id ? { ...scene, prompt: blocked } : scene)) };
+      }
+      recoverExisting = true;
+    }
     // Historical 404 failures may actually be withheld outputs. Inspect before submitting a paid retry.
     if (state.workflowId && state.error?.includes("could not be downloaded")) {
       const existing = await checkPrismClip(state.workflowId);
@@ -247,7 +277,7 @@ export async function resumeFilm(sb: SupabaseClient, userId: string, adId: strin
       }
       recoverExisting = !state.downloadExhausted && (existing.state === "done" || existing.state === "running");
     }
-    await sb.from("video_scenes").update({ prompt: { ...state, status: recoverExisting ? "rendering" : "pending", workflowId: recoverExisting ? state.workflowId : null, downloadExhausted: false, error: null }, error_message: null }).eq("id", failed.id);
+    await sb.from("video_scenes").update({ prompt: { ...state, status: recoverExisting ? "rendering" : "pending", workflowId: recoverExisting ? state.workflowId : null, providerPaused: false, failureCode: null, downloadExhausted: false, error: null }, error_message: null }).eq("id", failed.id);
   }
   await saveAd(sb, adId, { ...copy, film: { ...copy.film, ...(copy.film.storyboard && failed ? { selectedScene: failed.index } : {}), ...(copy.film.videoBatch ? { videoBatch: { ...copy.film.videoBatch, state: "running" } } : {}), backgroundEnabled: true, state: "queued", renderId: null, error: null }, pipelineStage: "Resuming long film", error: null }, { status: "processing" });
   return advanceFilm(sb, userId, adId, true);

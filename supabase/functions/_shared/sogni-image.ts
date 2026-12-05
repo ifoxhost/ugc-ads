@@ -1,5 +1,6 @@
 import { inspectSogniArtifact, sogniRequest } from "./sogni-prism.ts";
 import { seedreamValidation, seedreamWorkflow } from "./seedream-rules.ts";
+import { sogniWorkflowError } from "./sogni-workflow-error.ts";
 const record=(value:unknown):Record<string,unknown>=>value&&typeof value==="object"?value as Record<string,unknown>:{};
 export async function submitSeedreamImage(adId:string,prompt:string,references:string[],ratio:string,consent:boolean) {
   const invalid=seedreamValidation(consent,references);if(invalid)throw new Error(invalid);
@@ -19,6 +20,8 @@ export async function checkSeedreamImage(workflowId:string):Promise<{state:"runn
  }
  if(["failed","partial_failure","cancelled","canceled","waiting_for_user"].includes(status)) {
   const steps=Array.isArray(workflow.steps)?workflow.steps:[];const step=steps.map(record).find(item=>item.error);const detail=record(step?.error);
+  const providerError=sogniWorkflowError(workflow);
+  if(providerError)return {state:"failed",error:providerError};
   const reason=String(detail.message||workflow.waitingReason||"generation failed");
   return {state:"failed",error:`Seedream could not finish: ${reason}. Check Premium Spark and complete Sogni’s likeness consent in Sogni if required. No plan credit was charged.`};
  }

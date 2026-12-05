@@ -1,4 +1,5 @@
 import { enforceVisualQuality } from "./visual-quality.ts";
+import { sogniWorkflowError, sogniPauseCode } from "./sogni-workflow-error.ts";
 import { PRISM_MODEL_ID, prismDimensions } from "./long-film.ts";
 import { sogniResultCoordinates, sogniResultWithheld, SOGNI_OUTPUT_WITHHELD, withheldMessage } from "./sogni-result-rules.ts";
 import { STORYBOARD_SELECTOR } from "./storyboard-rules.ts";
@@ -101,8 +102,8 @@ export function prismWorkflowBody(options: {
       }],
     },
     media_references: references.map(url => ({ kind: "image", url })),
-    billing_mode: "auto",
-    token_type: "auto",
+    billing_mode: "tokens",
+    token_type: "spark",
     app_source: "ugc-ads-studio",
     confirm_cost: true,
     safe_content_filter: false,
@@ -158,7 +159,7 @@ export function storyboardWorkflowBody(options: H3SceneSettings & { prompt: stri
       ...prismDimensions(options.aspectRatio), generateAudio: true,
     } }] },
     media_references: [...images.map(url => ({ kind: "image", url })), ...(referenceMode && options.referenceVideoUrl ? [{ kind: "video", url: options.referenceVideoUrl }] : [])],
-    billing_mode: "auto", token_type: "auto", confirm_cost: true, app_source: "ugc-ads-studio",
+    billing_mode: "tokens", token_type: "spark", confirm_cost: true, app_source: "ugc-ads-studio",
     safe_content_filter: false,
   };
 }
@@ -184,7 +185,7 @@ export async function renewSogniResultUrl(url: string): Promise<string> {
 }
 
 export async function checkPrismClip(workflowId: string): Promise<
-  { state: "running"; status: string } | { state: "done"; videoUrl: string } | { state: "failed"; error: string; code?: string }
+  { state: "running"; status: string } | { state: "done"; videoUrl: string } | { state: "failed"; error: string; code?: string; paused?: boolean }
 > {
   const payload = await sogniRequest(`/v1/creative-agent/workflows/${encodeURIComponent(workflowId)}`);
   const workflow = payload?.data?.workflow || payload?.workflow;
@@ -205,10 +206,15 @@ export async function checkPrismClip(workflowId: string): Promise<
   if (status === "completed") return { state: "failed", error: "Prism completed without a video file. Resume to retry this scene." };
   if (["failed", "cancelled", "canceled", "partial_failure"].includes(status)) {
     const waiting = workflow?.waitingReason ? ` (${workflow.waitingReason})` : "";
-    return { state: "failed", error: `Prism could not finish this scene${waiting}. Resume to retry; other completed scenes are preserved.` };
+    return { state: "failed", error: safeProviderText(sogniWorkflowError(workflow) || `Prism could not finish this scene${waiting}. Resume to retry; other completed scenes are preserved.`) };
   }
-  if (status === "waiting_for_user") return { state: "failed", error: `Sogni paused this scene (${workflow?.waitingReason || "action required"}). Review the Sogni account, then resume.` };
+  if (status === "waiting_for_user") return { state: "failed", paused: true, code: sogniPauseCode(workflow?.waitingReason), error: safeProviderText(sogniWorkflowError(workflow) || `Sogni paused this scene (${workflow?.waitingReason || "action required"}). Complete the required action in Sogni, then resume the existing scene.`) };
   return { state: "running", status };
+}
+
+/** Explicit owner Resume only; never approves safety, likeness or cost reviews. */
+export async function resumePrismCapacityPause(workflowId: string): Promise<void> {
+  await sogniRequest(`/v1/creative-agent/workflows/${encodeURIComponent(workflowId)}/resume`, { method: "POST", body: JSON.stringify({ app_source: "ugc-ads-studio", token_type: "spark", billing_mode: "tokens" }) });
 }
 
 export async function cancelPrismClip(workflowId: string): Promise<void> {

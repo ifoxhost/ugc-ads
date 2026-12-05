@@ -115,7 +115,7 @@ Deno.serve(async req=>{
    if(!row||row.user_id!==user.id) return json({error:"Ad not found."},404);
    const copy=(row.ad_copy||{}) as Record<string,any>;
    if(copy.film?.model===PRISM_MODEL_ID){
-    if(row.status!=="processing") return json({adId:row.id,status:row.status,videoUrl:row.generated_video_url,error:copy.error||null});
+    if(row.status!=="processing" && !(row.status==="failed" && /Sogni paused this scene/.test(String(copy.error||copy.film.error||"")))) return json({adId:row.id,status:row.status,videoUrl:row.generated_video_url,error:copy.error||null});
     try { return json(await advanceFilm(sb,user.id,row.id)); } catch(error){ if((error as {statusCode?:number}).statusCode===409)return json({adId:row.id,status:"processing",stage:"Updating saved film progress"}); const message=error instanceof Error?error.message:"Film progress could not be updated."; return json({adId:row.id,status:"processing",error:message,stage:"Saved film progress will be checked again"}); }
    }
    const isMotion=Boolean(copy.motion?.renderId);
