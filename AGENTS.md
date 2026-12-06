@@ -31,3 +31,4 @@
 - Scene video queues atomically persist each pending scene and batch cursor and run through the shared authenticated scheduled poller under an owner-scoped expiring lease; Cloudinary saves canonical completed clips' last frames so closing the browser cannot interrupt scene continuity, while final FFmpeg joining remains browser-only.
 - Sogni pauses surface failure-event messages and retain the accepted job/attempt; explicit capacity Resume reuses that job, never approving safety/likeness/cost reviews or charging another plan credit.
 - Image Studio settings (style, quality, ratio) default to storyboard scene-image values via _shared/image-studio-rules.ts; quality only scales Seedream dimensions so defaults match scene images.
+- Image Studio reads owner-scoped saved jobs and checks pending/finalizing images in a cancellation-safe polling hook; reloads resume accepted workflows without regeneration, and previews retain each job's stored aspect ratio.

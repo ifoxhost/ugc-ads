@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { Download, ImageIcon, Loader2, Upload, X } from "lucide-react";
+import { useState } from "react";
+import { Download, ImageIcon, Loader2, RefreshCw, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -8,8 +8,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { downloadAsset, functionError } from "@/components/ugc/studio-utils";
+import { useImageStudioResults } from "@/hooks/useImageStudioResults";
+import { imagePending } from "@/components/ugc/image-result-rules";
 
-type Result = { id: string; status: "processing" | "completed" | "failed"; url?: string; error?: string };
 const RATIOS = ["1:1", "4:5", "9:16", "16:9"] as const;
 const STYLES = [["cinematic", "Cinematic realism"], ["lifestyle", "Lifestyle"], ["studio", "Studio"], ["editorial", "Editorial"]] as const;
 const QUALITIES = [["full", "Full (scene default)"], ["draft", "Draft (half size)"]] as const;
@@ -26,9 +27,8 @@ export default function ImageStudio() {
   const [consent, setConsent] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [results, setResults] = useState<Result[]>([]);
-  const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
+  const { results, loading, error: resultsError, refresh } = useImageStudioResults(user?.id);
+  const [brokenImages, setBrokenImages] = useState<Set<string>>(new Set());
 
   async function upload(files: FileList | null) {
     if (!files || !user) return;
@@ -46,31 +46,17 @@ export default function ImageStudio() {
     } catch (e) { toast.error(e instanceof Error ? e.message : "Upload failed"); } finally { setUploading(false); }
   }
 
-  async function poll(id: string) {
-    for (let i = 0; i < 90 && mounted.current; i++) {
-      await new Promise(r => setTimeout(r, 8000));
-      const { data, error } = await supabase.functions.invoke("ugc-studio", { body: { action: "image-status", adId: id } });
-      if (error) continue;
-      if (data?.status === "completed" || data?.status === "failed") {
-        setResults(rs => rs.map(r => r.id === id ? { id, status: data.status, url: data.generatedImageUrl, error: data.error } : r));
-        return;
-      }
-    }
-  }
-
   async function generate() {
     setBusy(true);
     try {
       const { data, error } = await supabase.functions.invoke("ugc-studio", { body: { action: "ref-image", prompt, references: refs, count, aspectRatio: ratio, style, quality, consent } });
       if (error || data?.error) { if (!data?.adIds?.length) throw new Error(await functionError(error, data)); toast.error(data.error); }
       const ids: string[] = data.adIds || [];
-      setResults(rs => [...ids.map(id => ({ id, status: "processing" as const })), ...rs]);
-      ids.forEach(id => void poll(id));
-      toast.info(`${ids.length} image${ids.length > 1 ? "s" : ""} generating`);
+      refresh();
+      if (ids.length) toast.info(`${ids.length} image${ids.length > 1 ? "s" : ""} generating`);
     } catch (e) { toast.error(e instanceof Error ? e.message : "Could not start"); } finally { setBusy(false); }
   }
 
-  const aspect = ratio.replace(":", "/");
   return <div className="mx-auto max-w-6xl px-4 py-8 sm:px-8">
     <p className="mb-2 text-xs font-semibold text-primary">REFERENCE TO IMAGE</p>
     <h1 className="mb-8 text-3xl">Image studio</h1>
@@ -115,12 +101,14 @@ export default function ImageStudio() {
         <p className="text-xs text-muted-foreground">1 credit per finished image.</p>
       </section>
       <section aria-label="Results">
-        {results.length === 0 ? <div className="flex h-full min-h-64 items-center justify-center rounded-lg border border-dashed border-border text-sm text-muted-foreground">Your results appear here</div> :
+        <div className="mb-4 flex items-center justify-between gap-2"><h2 className="text-lg font-semibold">Results</h2><Button variant="outline" size="sm" onClick={() => { setBrokenImages(new Set()); refresh(); }}><RefreshCw className="mr-2 h-4 w-4" />Refresh status</Button></div>
+        {resultsError && <p role="alert" className="mb-4 text-sm text-destructive">{resultsError}</p>}
+        {results.length === 0 ? <div className="flex min-h-64 items-center justify-center rounded-lg border border-dashed border-border text-sm text-muted-foreground">{loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Loading images…</> : "Your results appear here"}</div> :
           <div className="grid grid-cols-2 gap-4">{results.map((r, i) => <figure key={r.id} className="overflow-hidden rounded-lg border border-border bg-card">
-            <div className="flex items-center justify-center bg-secondary/30" style={{ aspectRatio: aspect }}>
-              {r.status === "processing" ? <Loader2 className="h-6 w-6 animate-spin text-primary" aria-label="Generating" /> : r.status === "failed" ? <p className="p-4 text-center text-xs text-destructive">{r.error || "Failed"}</p> : <img src={r.url} alt={`Result ${i + 1}`} className="h-full w-full object-cover" />}
+            <div className="flex items-center justify-center bg-secondary/30" style={{ aspectRatio: r.ratio.replace(":", "/") }}>
+              {imagePending(r) ? <div role="status" className="flex min-w-0 flex-col items-center gap-3 p-3 text-center"><Loader2 className="h-6 w-6 animate-spin text-primary" /><p className="text-xs text-muted-foreground">{r.stage || "Queued"}</p>{r.error && <p className="break-words text-xs text-destructive">{r.error}</p>}</div> : r.status === "failed" ? <p role="alert" className="break-words p-4 text-center text-xs text-destructive">{r.error || "Failed"}</p> : r.url && !brokenImages.has(r.id) ? <img src={r.url} alt={`Result ${i + 1}`} className="h-full w-full object-contain" onError={() => setBrokenImages(current => new Set(current).add(r.id))} /> : <p className="p-4 text-center text-xs text-destructive">Image preview unavailable. Refresh to fetch it again.</p>}
             </div>
-            {r.status === "completed" && r.url && <div className="p-2"><Button variant="outline" size="sm" className="w-full" onClick={() => void downloadAsset(r.url!, `image-${r.id}.png`)}><Download className="mr-2 h-4 w-4" />Download</Button></div>}
+            {r.status === "completed" && r.url && <div className="p-2"><p className="mb-2 text-xs text-muted-foreground">Ready</p><Button variant="outline" size="sm" className="w-full" onClick={() => { if (r.url) void downloadAsset(r.url, `image-${r.id}.${r.url.split(".").pop()?.split("?")[0] || "png"}`); }}><Download className="mr-2 h-4 w-4" />Download</Button></div>}
           </figure>)}</div>}
       </section>
     </div>
