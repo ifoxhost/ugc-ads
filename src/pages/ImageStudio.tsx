@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { prepareReferenceImage } from "@/lib/reference-image";
 import { Download, ImageIcon, Loader2, RefreshCw, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,8 @@ export default function ImageStudio() {
     setUploading(true);
     try {
       const added: string[] = [];
-      for (const file of Array.from(files).slice(0, 6 - refs.length)) {
+      for (const original of Array.from(files).slice(0, 6 - refs.length)) {
+        const file = await prepareReferenceImage(original);
         if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 10 * 1024 * 1024) throw new Error("Use PNG, JPG or WEBP images up to 10 MB.");
         const path = `${user.id}/${crypto.randomUUID()}.${file.type.split("/")[1]}`;
         const { error } = await supabase.storage.from("product-images").upload(path, file);

@@ -1,4 +1,5 @@
 import { CinemaBriefForm, CinemaStoryForm, CinemaDirectionForm } from "./CinemaForms";
+import { prepareReferenceImage } from "@/lib/reference-image";
 import ImageEnginePicker from "./ImageEnginePicker";
 import { createCinemaBrief, creationReady, cinemaScript } from "./cinema-rules";
 import { applyScriptRegeneration } from "./studio-rules";
@@ -49,7 +50,8 @@ export default function StudioWorkspace() {
   if(!files||!user||uploading)return;
   setUploading(true); const added:UploadedCharacterPhoto[]=[];
   try{
-   for(const file of Array.from(files).slice(0,6-draft.productImages.length)){
+   for(const original of Array.from(files).slice(0,6-draft.productImages.length)){
+    const file=await prepareReferenceImage(original);
     if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>10*1024*1024)throw new Error("Use PNG, JPG, or WEBP images up to 10 MB.");
     const path=`${user.id}/${crypto.randomUUID()}.${file.type.split('/')[1]}`;
     const {error}=await supabase.storage.from("product-images").upload(path,file);if(error)throw error;

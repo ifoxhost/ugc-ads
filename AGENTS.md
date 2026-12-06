@@ -33,3 +33,4 @@
 - Sogni pauses surface failure-event messages and retain the accepted job/attempt; explicit capacity Resume reuses that job, never approving safety/likeness/cost reviews or charging another plan credit.
 - Image Studio settings (style, quality, ratio) default to storyboard scene-image values via _shared/image-studio-rules.ts; quality only scales Seedream dimensions so defaults match scene images.
 - Image Studio reads owner-scoped saved jobs and checks pending/finalizing images in a cancellation-safe polling hook; reloads resume accepted workflows without regeneration, and previews retain each job's stored aspect ratio.
+- Reference uploads are resized in the browser (src/lib/reference-image.ts) to a 2048px long edge because Sogni returns ASSET_NOT_FOUND for very large photos.

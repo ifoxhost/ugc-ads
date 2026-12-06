@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { prepareReferenceImage } from "@/lib/reference-image";
 import { Plus, Pencil, Trash2, Upload, X, Check, UserRound, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -61,7 +62,8 @@ export default function CharacterPicker({ value, onChange, disabled, sourceImage
     lock.current = true; setUploading(true); setError("");
     const added: Reference[] = [];
     try {
-      for (const file of selected) {
+      for (const original of selected) {
+        const file = await prepareReferenceImage(original);
         const path = `${user.id}/${crypto.randomUUID()}.${file.type.split("/")[1]}`;
         const { error } = await supabase.storage.from("character-references").upload(path, file);
         if (error) throw error;
