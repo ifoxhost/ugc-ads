@@ -36,13 +36,13 @@ export default function StudioWorkspace() {
  const cinematic=wizardMode;
  const [characterPhotos,setCharacterPhotos]=useState<UploadedCharacterPhoto[]>([]); const [characterRefresh,setCharacterRefresh]=useState(0);
  const [imagePending,setImagePending]=useState(false); const imagePolling=useRef(false); const checkedImages=useRef(new Set<string>());
- const [draft,setDraft]=useState<StudioDraft>(()=>createStudioDraft()); const [step,setStep]=useState(0); const [busy,setBusy]=useState(false); const [uploading,setUploading]=useState(false); const [plan,setPlan]=useState(false); const [error,setError]=useState(""); const [imageUrl,setImageUrl]=useState(""); const [jobId,setJobId]=useState<string|null>(null); const [filmScenes,setFilmScenes]=useState<FilmSceneStatus[]>([]); const [filmStage,setFilmStage]=useState(""); const locked=useRef(false); const polling=useRef(false); const mounted=useRef(true); const [loaded,setLoaded]=useState(false);
+ const [draft,setDraft]=useState<StudioDraft>(()=>createStudioDraft()); const [step,setStep]=useState(0); const [busy,setBusy]=useState(false); const [uploading,setUploading]=useState(false); const [plan,setPlan]=useState(false); const [error,setError]=useState(""); const [imageUrl,setImageUrl]=useState(""); const [jobId,setJobId]=useState<string|null>(null); const [filmScenes,setFilmScenes]=useState<FilmSceneStatus[]>([]); const [filmStage,setFilmStage]=useState(""); const locked=useRef(false); const polling=useRef(new Set<string>()); const mounted=useRef(true); const [loaded,setLoaded]=useState(false);
  useEffect(()=>{if(!user)return; const state=location.state as {draft?:StudioDraft;editStoryboard?:boolean}|null; const incoming=state?.draft; if(incoming){setDraft(incoming.storyboardId?{...incoming,activeFilmId:null}:incoming);setStep(incoming.activeFilmId||incoming.storyboardId?3:state?.editStoryboard?2:1);}else{try{const value=localStorage.getItem(`ugc-draft-${user.id}`);if(value)setDraft({...createStudioDraft(),...JSON.parse(value)});}catch{}}setLoaded(true);},[user?.id,location.key]);
  useEffect(()=>{if(loaded){setDraft(d=>({...d,creationMode:wizardMode?wizard as "film"|"video":"ad",cinema:{...createCinemaBrief(),...d.cinema},...(wizardMode?{mediaType:wizard as "film"|"video"}:{}),...(wizard==="video"?{activeFilmId:null}:{})}));if(wizard==="video")setJobId(null);}},[loaded,wizard]);
  useEffect(()=>{if(user&&loaded)localStorage.setItem(`ugc-draft-${user.id}`,JSON.stringify(draft));},[draft,user?.id,loaded]);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  useEffect(()=>{if(draft.activeFilmId&&wizard!=="video"){setJobId(draft.activeFilmId);setDraft(d=>({...d,mediaType:"film"}));}},[draft.activeFilmId,wizard]);
- useEffect(()=>{const activeFilm=draft.activeFilmId&&ads.find(ad=>ad.id===draft.activeFilmId);if(activeFilm?.status==="processing"&&activeFilm.ad_copy?.film?.state!=="awaiting_assembly"&&!polling.current)void pollVideo(activeFilm.id,"film");},[ads,draft.activeFilmId]);
+ useEffect(()=>{const activeFilm=draft.activeFilmId&&ads.find(ad=>ad.id===draft.activeFilmId);if(activeFilm?.status==="processing"&&activeFilm.ad_copy?.film?.state!=="awaiting_assembly"&&!polling.current.has(activeFilm.id))void pollVideo(activeFilm.id,"film");},[ads,draft.activeFilmId]);
  useEffect(()=>{if(!loaded||imagePending||imagePolling.current)return;const pending=ads.find(ad=>ad.status==="processing"&&ad.ad_copy?.seedream&&!ad.ad_copy?.draft?.storyboardId&&!checkedImages.current.has(ad.id));if(pending){setImagePending(true);const reference=pending.ad_copy?.referenceImage===true&&pending.ad_copy?.productName===draft.cinema?.title;if(!pending.ad_copy?.referenceImage)setJobId(pending.id);void pollImage(pending.id,reference);}},[ads,loaded,imagePending]);
  const field=<K extends keyof StudioDraft>(key:K,value:StudioDraft[K])=>setDraft(d=>({...d,[key]:value})); const current=cinematic?cinemaScript(draft):draft.scripts[draft.selectedScript]; const active=ads.find(a=>a.id===jobId);
  async function upload(files:FileList|null){
@@ -65,7 +65,7 @@ export default function StudioWorkspace() {
  const productReady=creationReady(draft);
  const readinessError=cinematic?"Add a project title and story synopsis first.":"Add a product name, benefit, and product photo first.";
  async function pollVideo(adId:string,kind:"video"|"motion"|"film"){
-  if(polling.current)return;polling.current=true;
+  if(polling.current.has(adId))return;polling.current.add(adId);
   try{for(let i=0;kind==="film"||i<90;i++){
    await new Promise(r=>setTimeout(r,kind==="film"?15000:10000));if(!mounted.current)return;
    const {data,error}=await supabase.functions.invoke("ugc-studio",{body:{action:"video-status",adId}});if(error)continue;
@@ -73,7 +73,7 @@ export default function StudioWorkspace() {
    if(data?.status==="awaiting_assembly"){setFilmStage(data.stage||"Clips ready · Join in browser");await refresh();return;}
    if(data?.status==="completed"){await refresh();toast.success(kind==="motion"?"Your Product Motion ad is ready":kind==="film"?"Your long film is ready":"Your video ad is ready");return;}
    if(data?.status==="failed"){if(kind==="film")setFilmStage(data.error||"Film paused");await refresh();toast.error(data.error||"Video render failed");return;}
-  }}finally{polling.current=false;}
+  }}finally{polling.current.delete(adId);}
  }
  async function run(action:"scripts"|"image"|"reference-image"|"video"|"motion"|"film-plan"|"film"){
   if(locked.current||imagePending)return;if(!hasActiveSubscription){setPlan(true);return;}if(!productReady){setError(readinessError);setStep(0);return;}
