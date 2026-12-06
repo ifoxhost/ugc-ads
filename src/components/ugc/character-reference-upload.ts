@@ -1,7 +1,10 @@
 import { supabase } from "@/integrations/supabase/client";
 import { referenceImportError } from "./character-import-rules";
 
-export async function uploadCharacterReference(blob: Blob, userId: string): Promise<{ path: string; url: string }> {
+import { prepareReferenceImage } from "@/lib/reference-image";
+
+export async function uploadCharacterReference(original: Blob, userId: string): Promise<{ path: string; url: string }> {
+  const blob = /^image\/(png|jpeg|webp)$/.test(original.type) ? await prepareReferenceImage(original) : original;
   const invalid = referenceImportError(0, blob.type, blob.size);
   if (invalid) throw new Error(invalid);
   const path = `${userId}/${crypto.randomUUID()}.${blob.type.split("/")[1]}`;

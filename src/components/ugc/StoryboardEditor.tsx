@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { prepareReferenceImage } from "@/lib/reference-image";
 import { Film, ImageIcon, Loader2, RefreshCw, Save, Upload, Link2, Plus, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -186,7 +187,8 @@ export default function StoryboardEditor({ draft, onChange, onRefresh, planning 
   async function replace(file?: File) {
     if (!file) return;
     if (!/^(image\/png|image\/jpeg|image\/webp)$/.test(file.type) || file.size > 10 * 1024 * 1024) throw new Error("Use PNG, JPG or WEBP up to 10 MB.");
-    await saveScene({ path: await uploadFrame(file, file.type === "image/jpeg" ? "jpg" : file.type.split("/")[1]) });
+    const image = await prepareReferenceImage(file);
+    await saveScene({ path: await uploadFrame(image, image.type === "image/jpeg" ? "jpg" : image.type.split("/")[1]) });
   }
   async function replaceVideo(file: File) {
     if (file.type !== "video/mp4" || file.size > 50 * 1024 * 1024) throw new Error("Use an MP4 reference up to 50 MB, shorter than 15 seconds.");
