@@ -1,0 +1,117 @@
+import { useEffect, useRef, useState } from "react";
+import { Download, ImageIcon, Loader2, Upload, X } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { downloadAsset, functionError } from "@/components/ugc/studio-utils";
+
+type Result = { id: string; status: "processing" | "completed" | "failed"; url?: string; error?: string };
+const RATIOS = ["1:1", "4:5", "9:16", "16:9"] as const;
+
+export default function ImageStudio() {
+  const { user } = useAuth();
+  const [refs, setRefs] = useState<string[]>([]);
+  const [prompt, setPrompt] = useState("");
+  const [count, setCount] = useState(4);
+  const [ratio, setRatio] = useState<(typeof RATIOS)[number]>("9:16");
+  const [consent, setConsent] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [results, setResults] = useState<Result[]>([]);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
+
+  async function upload(files: FileList | null) {
+    if (!files || !user) return;
+    setUploading(true);
+    try {
+      const added: string[] = [];
+      for (const file of Array.from(files).slice(0, 6 - refs.length)) {
+        if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 10 * 1024 * 1024) throw new Error("Use PNG, JPG or WEBP images up to 10 MB.");
+        const path = `${user.id}/${crypto.randomUUID()}.${file.type.split("/")[1]}`;
+        const { error } = await supabase.storage.from("product-images").upload(path, file);
+        if (error) throw error;
+        added.push(supabase.storage.from("product-images").getPublicUrl(path).data.publicUrl);
+      }
+      setRefs(r => [...r, ...added]);
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Upload failed"); } finally { setUploading(false); }
+  }
+
+  async function poll(id: string) {
+    for (let i = 0; i < 90 && mounted.current; i++) {
+      await new Promise(r => setTimeout(r, 8000));
+      const { data, error } = await supabase.functions.invoke("ugc-studio", { body: { action: "image-status", adId: id } });
+      if (error) continue;
+      if (data?.status === "completed" || data?.status === "failed") {
+        setResults(rs => rs.map(r => r.id === id ? { id, status: data.status, url: data.generatedImageUrl, error: data.error } : r));
+        return;
+      }
+    }
+  }
+
+  async function generate() {
+    setBusy(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("ugc-studio", { body: { action: "ref-image", prompt, references: refs, count, aspectRatio: ratio, consent } });
+      if (error || data?.error) { if (!data?.adIds?.length) throw new Error(await functionError(error, data)); toast.error(data.error); }
+      const ids: string[] = data.adIds || [];
+      setResults(rs => [...ids.map(id => ({ id, status: "processing" as const })), ...rs]);
+      ids.forEach(id => void poll(id));
+      toast.info(`${ids.length} image${ids.length > 1 ? "s" : ""} generating`);
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Could not start"); } finally { setBusy(false); }
+  }
+
+  const aspect = ratio.replace(":", "/");
+  return <div className="mx-auto max-w-6xl px-4 py-8 sm:px-8">
+    <p className="mb-2 text-xs font-semibold text-primary">REFERENCE TO IMAGE</p>
+    <h1 className="mb-8 text-3xl">Image studio</h1>
+    <div className="grid gap-8 lg:grid-cols-[380px_1fr]">
+      <section className="space-y-6">
+        <div className="space-y-3">
+          <Label>Reference images</Label>
+          <div className="grid grid-cols-3 gap-3">
+            {refs.map((url, i) => <div key={url} className="relative aspect-square overflow-hidden rounded-lg border border-border">
+              <img src={url} alt={`Reference ${i + 1}`} className="h-full w-full object-cover" />
+              <Button aria-label={`Remove reference ${i + 1}`} variant="secondary" size="icon" className="absolute right-1 top-1 h-7 w-7" onClick={() => setRefs(r => r.filter((_, n) => n !== i))}><X className="h-3 w-3" /></Button>
+            </div>)}
+            {refs.length < 6 && <label className="relative flex aspect-square cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-border bg-secondary/20">
+              <Upload className="mb-2 h-5 w-5 text-primary" /><span className="text-xs">{uploading ? "Uploading…" : "Add images"}</span>
+              <input aria-label="Upload reference images" type="file" multiple accept="image/png,image/jpeg,image/webp" disabled={uploading} className="absolute inset-0 cursor-pointer opacity-0" onChange={e => { void upload(e.target.files); e.target.value = ""; }} />
+            </label>}
+          </div>
+          <p className="text-xs text-muted-foreground">Up to 6 images · PNG, JPG, WEBP · 10 MB each</p>
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="ref-prompt">Prompt</Label>
+          <Textarea id="ref-prompt" rows={5} maxLength={4000} placeholder="Describe the new image: pose, setting, lighting, framing…" value={prompt} onChange={e => setPrompt(e.target.value)} />
+        </div>
+        <div className="space-y-2">
+          <Label>Number of results</Label>
+          <div className="flex gap-2">{[1, 2, 3, 4].map(n => <Button key={n} type="button" variant={count === n ? "default" : "outline"} aria-pressed={count === n} onClick={() => setCount(n)} className="w-12">{n}</Button>)}</div>
+        </div>
+        <div className="space-y-2">
+          <Label>Aspect ratio</Label>
+          <div className="flex flex-wrap gap-2">{RATIOS.map(r => <Button key={r} type="button" variant={ratio === r ? "default" : "outline"} aria-pressed={ratio === r} onClick={() => setRatio(r)}>{r}</Button>)}</div>
+        </div>
+        <label className="flex items-start gap-3 text-sm"><Checkbox checked={consent} onCheckedChange={v => setConsent(v === true)} aria-label="Likeness permission" className="mt-0.5" /><span>I am 18 or older and have permission to use the people shown in these references.</span></label>
+        <Button className="w-full" disabled={busy || uploading || !refs.length || !prompt.trim() || !consent} onClick={() => void generate()}>
+          {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ImageIcon className="mr-2 h-4 w-4" />}Generate {count} image{count > 1 ? "s" : ""}
+        </Button>
+        <p className="text-xs text-muted-foreground">1 credit per finished image.</p>
+      </section>
+      <section aria-label="Results">
+        {results.length === 0 ? <div className="flex h-full min-h-64 items-center justify-center rounded-lg border border-dashed border-border text-sm text-muted-foreground">Your results appear here</div> :
+          <div className="grid grid-cols-2 gap-4">{results.map((r, i) => <figure key={r.id} className="overflow-hidden rounded-lg border border-border bg-card">
+            <div className="flex items-center justify-center bg-secondary/30" style={{ aspectRatio: aspect }}>
+              {r.status === "processing" ? <Loader2 className="h-6 w-6 animate-spin text-primary" aria-label="Generating" /> : r.status === "failed" ? <p className="p-4 text-center text-xs text-destructive">{r.error || "Failed"}</p> : <img src={r.url} alt={`Result ${i + 1}`} className="h-full w-full object-cover" />}
+            </div>
+            {r.status === "completed" && r.url && <div className="p-2"><Button variant="outline" size="sm" className="w-full" onClick={() => void downloadAsset(r.url!, `image-${r.id}.png`)}><Download className="mr-2 h-4 w-4" />Download</Button></div>}
+          </figure>)}</div>}
+      </section>
+    </div>
+  </div>;
+}

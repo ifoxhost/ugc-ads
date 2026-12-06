@@ -53,6 +53,7 @@ const Sidebar = () => {
     { to: "/", icon: Home, label: "Home" },
     { to: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
     { to: "/create", icon: Wand2, label: "Create" },
+    { to: "/image-studio", icon: Sparkles, label: "Image Studio" },
     { to: "/library", icon: Library, label: "Library" },
     { to: "/pipeline", icon: Clapperboard, label: "Film Pipeline" },
     { to: "/trash", icon: Trash2, label: "Trash" },
@@ -63,6 +64,7 @@ const Sidebar = () => {
   const dashboardItems = [
     { to: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
     { to: "/create", icon: Wand2, label: "Create" },
+    { to: "/image-studio", icon: Sparkles, label: "Image Studio" },
     { to: "/library", icon: Library, label: "Library" },
     { to: "/pipeline", icon: Clapperboard, label: "Film Pipeline" },
     { to: "/trash", icon: Trash2, label: "Trash" },
