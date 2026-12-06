@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { prepareReferenceImage } from "@/lib/reference-image";
-import { Download, ImageIcon, Loader2, RefreshCw, Upload, X } from "lucide-react";
+import { Copy, Download, ImageIcon, Loader2, RefreshCw, Upload, Video, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -10,7 +10,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { downloadAsset, functionError } from "@/components/ugc/studio-utils";
 import { useImageStudioResults } from "@/hooks/useImageStudioResults";
-import { imagePending } from "@/components/ugc/image-result-rules";
+import { imagePending, type ImageResult } from "@/components/ugc/image-result-rules";
+import ImageVideoDialog from "@/components/ugc/ImageVideoDialog";
 
 const RATIOS = ["1:1", "4:5", "9:16", "16:9"] as const;
 const STYLES = [["cinematic", "Cinematic realism"], ["lifestyle", "Lifestyle"], ["studio", "Studio"], ["editorial", "Editorial"]] as const;
@@ -30,6 +31,16 @@ export default function ImageStudio() {
   const [busy, setBusy] = useState(false);
   const { results, loading, error: resultsError, refresh } = useImageStudioResults(user?.id);
   const [brokenImages, setBrokenImages] = useState<Set<string>>(new Set());
+  const [videoImage, setVideoImage] = useState<ImageResult | null>(null);
+
+  async function copyPrompt(value: string) {
+    try { await navigator.clipboard.writeText(value); toast.success("Prompt copied"); }
+    catch { toast.error("Could not copy the prompt. Select the text to copy it."); }
+  }
+  function reusePrompt(value: string) {
+    setPrompt(value);
+    document.getElementById("ref-prompt")?.focus();
+  }
 
   async function upload(files: FileList | null) {
     if (!files || !user) return;
@@ -106,13 +117,19 @@ export default function ImageStudio() {
         <div className="mb-4 flex items-center justify-between gap-2"><h2 className="text-lg font-semibold">Results</h2><Button variant="outline" size="sm" onClick={() => { setBrokenImages(new Set()); refresh(); }}><RefreshCw className="mr-2 h-4 w-4" />Refresh status</Button></div>
         {resultsError && <p role="alert" className="mb-4 text-sm text-destructive">{resultsError}</p>}
         {results.length === 0 ? <div className="flex min-h-64 items-center justify-center rounded-lg border border-dashed border-border text-sm text-muted-foreground">{loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Loading images…</> : "Your results appear here"}</div> :
-          <div className="grid grid-cols-2 gap-4">{results.map((r, i) => <figure key={r.id} className="overflow-hidden rounded-lg border border-border bg-card">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">{results.map((r, i) => <figure key={r.id} className="min-w-0 overflow-hidden rounded-lg border border-border bg-card">
             <div className="flex items-center justify-center bg-secondary/30" style={{ aspectRatio: r.ratio.replace(":", "/") }}>
               {imagePending(r) ? <div role="status" className="flex min-w-0 flex-col items-center gap-3 p-3 text-center"><Loader2 className="h-6 w-6 animate-spin text-primary" /><p className="text-xs text-muted-foreground">{r.stage || "Queued"}</p>{r.error && <p className="break-words text-xs text-destructive">{r.error}</p>}</div> : r.status === "failed" ? <p role="alert" className="break-words p-4 text-center text-xs text-destructive">{r.error || "Failed"}</p> : r.url && !brokenImages.has(r.id) ? <img src={r.url} alt={`Result ${i + 1}`} className="h-full w-full object-contain" onError={() => setBrokenImages(current => new Set(current).add(r.id))} /> : <p className="p-4 text-center text-xs text-destructive">Image preview unavailable. Refresh to fetch it again.</p>}
             </div>
-            {r.status === "completed" && r.url && <div className="p-2"><p className="mb-2 text-xs text-muted-foreground">Ready</p><Button variant="outline" size="sm" className="w-full" onClick={() => { if (r.url) void downloadAsset(r.url, `image-${r.id}.${r.url.split(".").pop()?.split("?")[0] || "png"}`); }}><Download className="mr-2 h-4 w-4" />Download</Button></div>}
+            <figcaption className="space-y-3 p-3">
+              {r.prompt && <div className="space-y-2"><p className="text-xs font-semibold text-muted-foreground">Prompt</p><p className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-sm">{r.prompt}</p>
+                <div className="flex flex-wrap gap-2"><Button variant="ghost" size="sm" onClick={() => { if (r.prompt) void copyPrompt(r.prompt); }}><Copy className="mr-2 h-4 w-4" />Copy prompt</Button><Button variant="ghost" size="sm" onClick={() => { if (r.prompt) reusePrompt(r.prompt); }}><RefreshCw className="mr-2 h-4 w-4" />Reuse prompt</Button></div>
+              </div>}
+              {r.status === "completed" && r.url && <><p className="text-xs text-muted-foreground">Ready</p><div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" className="flex-1" onClick={() => { if (r.url) void downloadAsset(r.url, `image-${r.id}.${r.url.split(".").pop()?.split("?")[0] || "png"}`); }}><Download className="mr-2 h-4 w-4" />Download</Button><Button size="sm" className="flex-1" onClick={() => setVideoImage(r)}><Video className="mr-2 h-4 w-4" />Make Video</Button></div></>}
+            </figcaption>
           </figure>)}</div>}
       </section>
     </div>
+    {videoImage && <ImageVideoDialog key={videoImage.id} image={videoImage} onClose={() => setVideoImage(null)} />}
   </div>;
 }

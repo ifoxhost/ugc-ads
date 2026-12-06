@@ -1,4 +1,4 @@
-export type ImageResult = { id: string; status: string; url?: string; error?: string; stage?: string; ratio: string };
+export type ImageResult = { id: string; status: string; url?: string; error?: string; stage?: string; ratio: string; prompt?: string };
 export function imagePending(result: ImageResult) {
   return ["processing", "queued", "pending", "finalizing"].includes(result.status);
 }

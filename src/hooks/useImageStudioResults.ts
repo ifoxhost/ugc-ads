@@ -23,7 +23,7 @@ export function useImageStudioResults(userId?: string) {
       inFlight = true;
       try {
         const { data, error: fetchError } = await supabase.from("generated_ads")
-          .select("id,status,generated_image_url,ad_copy,aspect_ratio")
+          .select("id,status,generated_image_url,ad_copy,aspect_ratio,prompt_used")
           .eq("user_id", userId).is("deleted_at", null)
           .contains("ad_copy", { referenceImageStudio: true })
           .order("created_at", { ascending: false }).limit(100);
@@ -33,7 +33,8 @@ export function useImageStudioResults(userId?: string) {
           const copy = row.ad_copy as Record<string, unknown> | null;
           return { id: row.id, status: row.status || "processing", url: row.generated_image_url || undefined,
             ratio: row.aspect_ratio || "9:16", error: typeof copy?.error === "string" ? copy.error : undefined,
-            stage: typeof copy?.pipelineStage === "string" ? copy.pipelineStage : undefined };
+            stage: typeof copy?.pipelineStage === "string" ? copy.pipelineStage : undefined,
+            prompt: typeof copy?.prompt === "string" ? copy.prompt : row.prompt_used || undefined };
         });
         setResults(jobs);
         setError(null);
