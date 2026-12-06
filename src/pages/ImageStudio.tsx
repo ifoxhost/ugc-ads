@@ -11,13 +11,18 @@ import { downloadAsset, functionError } from "@/components/ugc/studio-utils";
 
 type Result = { id: string; status: "processing" | "completed" | "failed"; url?: string; error?: string };
 const RATIOS = ["1:1", "4:5", "9:16", "16:9"] as const;
+const STYLES = [["cinematic", "Cinematic realism"], ["lifestyle", "Lifestyle"], ["studio", "Studio"], ["editorial", "Editorial"]] as const;
+const QUALITIES = [["full", "Full (scene default)"], ["draft", "Draft (half size)"]] as const;
+const DEFAULTS = { style: "cinematic", quality: "full", ratio: "9:16" } as const;
 
 export default function ImageStudio() {
   const { user } = useAuth();
   const [refs, setRefs] = useState<string[]>([]);
   const [prompt, setPrompt] = useState("");
   const [count, setCount] = useState(4);
-  const [ratio, setRatio] = useState<(typeof RATIOS)[number]>("9:16");
+  const [ratio, setRatio] = useState<(typeof RATIOS)[number]>(DEFAULTS.ratio);
+  const [style, setStyle] = useState<string>(DEFAULTS.style);
+  const [quality, setQuality] = useState<string>(DEFAULTS.quality);
   const [consent, setConsent] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -56,7 +61,7 @@ export default function ImageStudio() {
   async function generate() {
     setBusy(true);
     try {
-      const { data, error } = await supabase.functions.invoke("ugc-studio", { body: { action: "ref-image", prompt, references: refs, count, aspectRatio: ratio, consent } });
+      const { data, error } = await supabase.functions.invoke("ugc-studio", { body: { action: "ref-image", prompt, references: refs, count, aspectRatio: ratio, style, quality, consent } });
       if (error || data?.error) { if (!data?.adIds?.length) throw new Error(await functionError(error, data)); toast.error(data.error); }
       const ids: string[] = data.adIds || [];
       setResults(rs => [...ids.map(id => ({ id, status: "processing" as const })), ...rs]);
@@ -93,10 +98,16 @@ export default function ImageStudio() {
           <Label>Number of results</Label>
           <div className="flex gap-2">{[1, 2, 3, 4].map(n => <Button key={n} type="button" variant={count === n ? "default" : "outline"} aria-pressed={count === n} onClick={() => setCount(n)} className="w-12">{n}</Button>)}</div>
         </div>
-        <div className="space-y-2">
-          <Label>Aspect ratio</Label>
-          <div className="flex flex-wrap gap-2">{RATIOS.map(r => <Button key={r} type="button" variant={ratio === r ? "default" : "outline"} aria-pressed={ratio === r} onClick={() => setRatio(r)}>{r}</Button>)}</div>
-        </div>
+        <fieldset className="space-y-4 rounded-lg border border-border p-4" aria-label="Image settings">
+          <div className="flex items-center justify-between"><legend className="text-sm font-semibold">Settings</legend>
+            <Button type="button" variant="ghost" size="sm" onClick={() => { setStyle(DEFAULTS.style); setQuality(DEFAULTS.quality); setRatio(DEFAULTS.ratio); }}>Reset to scene defaults</Button></div>
+          <div className="space-y-2"><Label>Style</Label>
+            <div className="flex flex-wrap gap-2">{STYLES.map(([v, l]) => <Button key={v} type="button" size="sm" variant={style === v ? "default" : "outline"} aria-pressed={style === v} onClick={() => setStyle(v)}>{l}</Button>)}</div></div>
+          <div className="space-y-2"><Label>Quality</Label>
+            <div className="flex flex-wrap gap-2">{QUALITIES.map(([v, l]) => <Button key={v} type="button" size="sm" variant={quality === v ? "default" : "outline"} aria-pressed={quality === v} onClick={() => setQuality(v)}>{l}</Button>)}</div></div>
+          <div className="space-y-2"><Label>Aspect ratio</Label>
+            <div className="flex flex-wrap gap-2">{RATIOS.map(r => <Button key={r} type="button" size="sm" variant={ratio === r ? "default" : "outline"} aria-pressed={ratio === r} onClick={() => setRatio(r)}>{r}</Button>)}</div></div>
+        </fieldset>
         <label className="flex items-start gap-3 text-sm"><Checkbox checked={consent} onCheckedChange={v => setConsent(v === true)} aria-label="Likeness permission" className="mt-0.5" /><span>I am 18 or older and have permission to use the people shown in these references.</span></label>
         <Button className="w-full" disabled={busy || uploading || !refs.length || !prompt.trim() || !consent} onClick={() => void generate()}>
           {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ImageIcon className="mr-2 h-4 w-4" />}Generate {count} image{count > 1 ? "s" : ""}
