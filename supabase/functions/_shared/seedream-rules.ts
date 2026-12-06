@@ -9,6 +9,7 @@ export function seedreamValidation(consent:boolean, references:string[]) {
   return null;
 }
 export function seedreamWorkflow(prompt:string,references:string[],ratio:string,confirmCost=true,scale=1) {
-  const indices=references.map((_,index)=>-(index+1));
-  return {input:{title:"Seedream image",steps:[{id:"image",toolName:references.length?"edit_image":"generate_image",arguments:{model:SEEDREAM_MODEL,prompt:references.length?`${prompt}\n\n${REFERENCE_IDENTITY}`:prompt,...scaledDimensions(ratio,scale),numberOfVariations:1,...(references.length?{sourceImageIndex:-1,sourceImageIndices:indices}:{})}}]},media_references:references.map(url=>({kind:"image",url})),safe_content_filter:false,token_type:"spark",billing_mode:"tokens",app_source:"ugc-ads-studio",confirm_cost:confirmCost};
+  // edit_image uses -1 for the whole uploaded reference set, not -1/-2/etc.
+  // Additional context images are supplied through media_references only.
+  return {input:{title:"Seedream image",steps:[{id:"image",toolName:references.length?"edit_image":"generate_image",arguments:{model:SEEDREAM_MODEL,prompt:references.length?`${prompt}\n\n${REFERENCE_IDENTITY}`:prompt,...scaledDimensions(ratio,scale),numberOfVariations:1,...(references.length?{sourceImageIndex:-1}:{})}}]},media_references:references.map(url=>({kind:"image",url})),safe_content_filter:false,token_type:"spark",billing_mode:"tokens",app_source:"ugc-ads-studio",confirm_cost:confirmCost};
 }

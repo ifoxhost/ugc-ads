@@ -19,6 +19,7 @@
 - Film/video wizard inputs live in focused CinemaForms with separate cinema metadata; normalize only at the authenticated generation boundary to retain compatibility with historical ads without imposing sales fields on stories.
 - Apply shared visual-quality prompt guidance at image and Prism submission boundaries, including resumed scenes, so editable prompts cannot accidentally omit the project's quality defaults.
 - Seedream images use durable Sogni workflows, owner-scoped status checks and stored outputs; keep provider denials terminal and never silently switch the selected model or accept external likeness agreements for the owner.
+- Seedream edit_image selects uploaded references with sourceImageIndex: -1 and sends all context via media_references; never send unsupported sourceImageIndices or per-upload negative indices, which can resolve as missing assets.
 - Structured UGC text uses shared refusal-aware parsing before schema validation; consume streams to completion and return safe terminal errors without replaying denied or malformed generations.
 - Cinema screenplay and film-scene planning use the shared authenticated Sogni text adapter with JSON-object responses and completion/schema validation; keep planning independent of render providers and never silently fall back on provider errors.
 - Disable Sogni tool injection and tool execution explicitly in planning requests so default assistant tools cannot rewrite prompts or start media jobs; direct image/video workflows remain separate and provider reviews remain enforced.
