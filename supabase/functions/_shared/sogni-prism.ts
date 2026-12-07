@@ -4,6 +4,7 @@ import { PRISM_MODEL_ID, prismDimensions } from "./long-film.ts";
 import { sogniResultCoordinates, sogniResultWithheld, SOGNI_OUTPUT_WITHHELD, withheldMessage } from "./sogni-result-rules.ts";
 import { STORYBOARD_SELECTOR } from "./storyboard-rules.ts";
 import { compatibleH3Loras, h3SceneModel, validateH3Loras, type H3SceneSettings } from "./h3-scene-rules.ts";
+import { wan3PremiumSparkMessage, wan3SceneWorkflowBody } from "./wan3-scene-rules.ts";
 
 const SOGNI_GATEWAY = "https://connector-gateway.lovable.dev/udc_sogni_ai";
 
@@ -20,16 +21,24 @@ function safeProviderText(input: string): string {
   return text.replace(/(Bearer|Key)\s+[A-Za-z0-9_\-:.]+/gi, "$1 [REDACTED]").slice(0, 800);
 }
 
+export async function sogniSparkBalances(): Promise<{ premium: number; spark: number }> {
+  const balance = await sogniRequest("/v4/account/balance", {}, "Sogni account");
+  return {
+    premium: Number(balance?.data?.spark?.premiumCredit ?? 0),
+    spark: Number(balance?.data?.spark?.net ?? 0),
+  };
+}
+
 async function sognoAccountHint(): Promise<string> {
   try {
-    const [me, balance] = await Promise.all([
+    const [me, sparkBalances] = await Promise.all([
       sogniRequest("/v2/account/me", {}, "Sogni account").catch(() => null),
-      sogniRequest("/v4/account/balance", {}, "Sogni account").catch(() => null),
+      sogniSparkBalances().catch(() => null),
     ]);
     const email = String(me?.data?.currentEmail || "").trim();
     const username = String(me?.data?.username || "").trim();
-    const premium = Number(balance?.data?.spark?.premiumCredit ?? 0);
-    const spark = Number(balance?.data?.spark?.net ?? 0);
+    const premium = sparkBalances?.premium ?? 0;
+    const spark = sparkBalances?.spark ?? 0;
     if (!email && !username) return "";
     const who = [email, username && `username "${username}"`].filter(Boolean).join(", ");
     const balances = `holds ${premium} Premium Spark and ${spark} regular Spark`;
@@ -165,8 +174,16 @@ export function storyboardWorkflowBody(options: H3SceneSettings & { prompt: stri
 }
 
 export async function submitStoryboardClip(options: H3SceneSettings & { adId: string; sceneIndex: number; attempt: number; prompt: string; startImageUrl: string; aspectRatio: string; duration: number; imageUrls?: string[] }) {
-  if (options.loras?.length) validateH3Loras(options.loras, await loadH3Loras(options.videoMode || "first-frame"));
-  const payload = await sogniRequest("/v1/creative-agent/workflows", { method: "POST", headers: { "Idempotency-Key": prismIdempotencyKey(options.adId, options.sceneIndex, options.attempt) }, body: JSON.stringify(storyboardWorkflowBody(options)) });
+  const wan3 = options.videoEngine === "wan3";
+  if (wan3) {
+    if (options.loras?.length) throw new Error("Community fine-tunes apply to MiniMax H3 scenes only. Remove them before rendering with WAN 3 Uncensored.");
+    const { premium } = await sogniSparkBalances();
+    if (premium <= 0) throw new Error(wan3PremiumSparkMessage(premium));
+  } else if (options.loras?.length) {
+    validateH3Loras(options.loras, await loadH3Loras(options.videoMode || "first-frame"));
+  }
+  const body = wan3 ? wan3SceneWorkflowBody(options) : storyboardWorkflowBody(options);
+  const payload = await sogniRequest("/v1/creative-agent/workflows", { method: "POST", headers: { "Idempotency-Key": prismIdempotencyKey(options.adId, options.sceneIndex, options.attempt) }, body: JSON.stringify(body) });
   const workflowId = payload?.data?.workflow?.workflowId;
   if (typeof workflowId !== "string" || !workflowId) throw new Error("Sogni did not return a scene job. No plan credit was charged.");
   return { workflowId };

@@ -17,7 +17,8 @@ import { generateFluxImage, synthesizeVoice, submitTalkingVideo, checkTalkingVid
 import { validateCharacterPaths, characterDirection } from "../_shared/ugc-characters.ts";
 import { buildMotionEdit, checkMotionRender, MOTION_CREDIT_COST, motionCaptions, motionShotDirections, submitMotionRender, validateMotionScript } from "../_shared/motion-ad.ts";
 import { createFilmPlanShell, filmCreditCost, PRISM_MODEL_ID } from "../_shared/long-film.ts";
-import { sogniConfigured, loadH3Loras } from "../_shared/sogni-prism.ts";
+import { sogniConfigured, loadH3Loras, sogniSparkBalances } from "../_shared/sogni-prism.ts";
+import { WAN3_RESOLUTIONS, WAN3_SCENE_MODEL, WAN3_SPARK_PER_SECOND } from "../_shared/wan3-scene-rules.ts";
 import { advanceFilm, filmStartValidation, initializeFilm, resumeFilm } from "../_shared/film-runner.ts";
 import { prepareBrowserFilm, beginBrowserFilmUpload, completeBrowserFilm } from "../_shared/browser-film.ts";
 import { handleStoryboard } from "../_shared/storyboard.ts";
@@ -48,6 +49,10 @@ Deno.serve(async req=>{
    const mode=z.enum(["first-frame","references"]).safeParse(body.mode);
    if(!mode.success) return json({error:"Choose a valid H3 scene mode."},400);
    return json({loras:await loadH3Loras(mode.data)});
+  }
+  if (body?.action === "wan3-access") {
+   const balances = await sogniSparkBalances();
+   return json({ model: WAN3_SCENE_MODEL, premium: balances.premium, spark: balances.spark, perSecond: WAN3_SPARK_PER_SECOND, resolutions: WAN3_RESOLUTIONS });
   }
   if (["storyboard-status","storyboard-save","storyboard-render","storyboard-frame","storyboard-batch","storyboard-stop"].includes(body?.action)) {
    const result=await handleStoryboard(sb,user.id,body);

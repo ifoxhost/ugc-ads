@@ -1,6 +1,6 @@
 export type H3SceneMode = "first-frame" | "references";
 export interface H3Lora { id: string; name: string; min: number; max: number; step: number; default: number }
-export interface H3SceneSettings { videoMode?: H3SceneMode; loras?: { id: string; strength: number }[]; referenceVideoUrl?: string | null; referenceVideoPath?: string | null; referenceVideoDuration?: number | null }
+export interface H3SceneSettings { videoEngine?: "h3" | "wan3"; videoMode?: H3SceneMode; wan3Resolution?: number; loras?: { id: string; strength: number }[]; referenceVideoUrl?: string | null; referenceVideoPath?: string | null; referenceVideoDuration?: number | null }
 export function h3SceneModel(mode: H3SceneMode = "first-frame") { return mode === "references" ? "minimax-h3-ref2va-fp8_r2v" : "minimax-h3-fl2va-fp8_i2v"; }
 export function compatibleH3Loras(payload: any, model: string): H3Lora[] {
   const rows = payload?.data?.loras;

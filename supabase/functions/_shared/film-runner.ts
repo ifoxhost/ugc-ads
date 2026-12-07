@@ -44,7 +44,7 @@ function publicScenes(rows: { id: string; index: number; prompt: unknown }[]) {
       error: state.error || null,
       startImageUrl: state.startImageUrl || null, endFrameUrl: state.endFrameUrl || null,
       referenceMode: state.referenceMode, sourceVideoUrl: state.sourceVideoUrl || null, imageAdId: state.imageAdId || null, pendingImageAdId: state.pendingImageAdId || null,
-      videoMode:state.videoMode, loras:state.loras || [], referenceVideoPath:state.referenceVideoPath || null, referenceVideoUrl:state.referenceVideoUrl || null, referenceVideoDuration:state.referenceVideoDuration || null,
+      videoMode:state.videoMode, videoEngine:state.videoEngine, wan3Resolution:state.wan3Resolution, loras:state.loras || [], referenceVideoPath:state.referenceVideoPath || null, referenceVideoUrl:state.referenceVideoUrl || null, referenceVideoDuration:state.referenceVideoDuration || null,
     };
   });
 }
@@ -96,7 +96,7 @@ export async function initializeFilm(sb: SupabaseClient, userId: string, adId: s
     start_sec: index * PRISM_CLIP_SECONDS,
     end_sec: (index + 1) * PRISM_CLIP_SECONDS,
     image_status: "pending",
-    prompt: { text: scene.prompt.trim(), duration: scene.duration, videoMode:scene.videoMode || "first-frame", loras:scene.loras || [], status: "pending", workflowId: null, videoUrl: null, error: null, referenceMode: scene.referenceMode || (index > 0 ? "previous" : "custom") },
+    prompt: { text: scene.prompt.trim(), duration: scene.duration, videoMode:scene.videoMode || "first-frame", videoEngine:scene.videoEngine || "h3", wan3Resolution:scene.wan3Resolution || 720, loras:scene.loras || [], status: "pending", workflowId: null, videoUrl: null, error: null, referenceMode: scene.referenceMode || (index > 0 ? "previous" : "custom") },
   }));
   const { error } = await sb.from("video_scenes").insert(rows);
   if (error) throw new Error("Could not save the film scene plan.");
@@ -194,7 +194,7 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
     const previous = scenes.find(scene => scene.index === next.index - 1);
     const startImageUrl = film.storyboard ? storyboardStartFrame({ ...state, index: next.index }, previous ? { ...sceneState(previous), index: previous.index } : undefined) : null;
     if (film.storyboard && state.videoMode === "references" && state.referenceVideoUrl && (!state.referenceVideoPath?.startsWith(`${userId}/`) || !referenceVideoDurationValid(Number(state.referenceVideoDuration)))) throw new Error("Save a verified MP4 reference shorter than 15 seconds before rendering.");
-    const job = film.storyboard && startImageUrl ? await submitStoryboardClip({ adId, sceneIndex: next.index, attempt: Number(state.attempt || 0), prompt: String(state.text || ""), startImageUrl, imageUrls:referenceImages, videoMode:state.videoMode, loras:state.loras, referenceVideoUrl:state.referenceVideoUrl, aspectRatio: String(draft.aspectRatio || "16:9"), duration: Number(state.duration || 15) }) : await submitPrismClip({
+    const job = film.storyboard && startImageUrl ? await submitStoryboardClip({ adId, sceneIndex: next.index, attempt: Number(state.attempt || 0), prompt: String(state.text || ""), startImageUrl, imageUrls:referenceImages, videoEngine:state.videoEngine, videoMode:state.videoMode, wan3Resolution:state.wan3Resolution, loras:state.loras, referenceVideoUrl:state.referenceVideoUrl, aspectRatio: String(draft.aspectRatio || "16:9"), duration: Number(state.duration || 15) }) : await submitPrismClip({
       adId,
       sceneIndex: next.index,
       prompt: String(state.text || state.prompt || ""),
