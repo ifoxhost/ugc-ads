@@ -107,7 +107,7 @@ Deno.serve(async req=>{
    return json({deleted:true});
   }
   if(body?.action==="ref-image"){
-   const RefInput=z.object({prompt:z.string().trim().min(1).max(4000),references:z.array(z.string().url().refine(v=>v.startsWith("https://"))).min(1).max(6),count:z.number().int().min(1).max(4),aspectRatio:z.enum(["1:1","4:5","9:16","16:9"]),style:z.enum(["cinematic","lifestyle","studio","editorial"]).default(IMAGE_STUDIO_DEFAULTS.style),quality:z.enum(["full","draft"]).default(IMAGE_STUDIO_DEFAULTS.quality),model:z.enum(["seedream","flux-3-klein","krea-identity-edit"]).default("seedream"),consent:z.literal(true)});
+   const RefInput=z.object({prompt:z.string().trim().min(1).max(4000),references:z.array(z.string().url().refine(v=>v.startsWith("https://"))).min(1).max(6),count:z.number().int().min(1).max(4),aspectRatio:z.enum(["1:1","4:5","9:16","16:9"]),style:z.enum(["cinematic","lifestyle","studio","editorial"]).default(IMAGE_STUDIO_DEFAULTS.style),quality:z.enum(["full","draft"]).default(IMAGE_STUDIO_DEFAULTS.quality),model:z.enum(["seedream","flux-3-klein","krea-identity-edit","qwen-image-edit"]).default("seedream"),consent:z.literal(true)});
    const p=RefInput.safeParse(body);if(!p.success)return json({error:"Add at least one reference, a prompt, up to 4 results and confirm likeness permission.",details:p.error.flatten()},400);
    const modelError=imageModelValidation(p.data.model,p.data.references);if(modelError)return json({error:modelError},400);const studioModel=IMAGE_STUDIO_MODELS[p.data.model];
    if(!sogniConfigured())return json({error:"The image model needs the connected Sogni account. No credit was charged."},503);

@@ -16,7 +16,7 @@ import ImageVideoDialog from "@/components/ugc/ImageVideoDialog";
 const RATIOS = ["1:1", "4:5", "9:16", "16:9"] as const;
 const STYLES = [["cinematic", "Cinematic realism"], ["lifestyle", "Lifestyle"], ["studio", "Studio"], ["editorial", "Editorial"]] as const;
 const QUALITIES = [["full", "Full (scene default)"], ["draft", "Draft (half size)"]] as const;
-const MODELS = [["flux-3-klein", "FLUX 3 Klein", "Regular Spark · up to 6 references"], ["krea-identity-edit", "Krea Identity Edit", "Regular Spark · keeps exact likeness · up to 2 references"], ["seedream", "Seedream 5.5 Uncensored", "Premium Spark only"]] as const;
+const MODELS = [["flux-3-klein", "FLUX 3 Klein", "Regular Spark · up to 6 references"], ["krea-identity-edit", "Krea Identity Edit", "Regular Spark · keeps exact likeness · up to 2 references"], ["qwen-image-edit", "Qwen Image Edit", "Regular Spark · keeps faces while editing · up to 3 references"], ["seedream", "Seedream 5.5 Uncensored", "Premium Spark only"]] as const;
 const DEFAULTS = { style: "cinematic", quality: "full", ratio: "9:16" } as const;
 
 export default function ImageStudio() {
@@ -28,7 +28,7 @@ export default function ImageStudio() {
   const [style, setStyle] = useState<string>(DEFAULTS.style);
   const [quality, setQuality] = useState<string>(DEFAULTS.quality);
   const [model, setModel] = useState<string>("flux-3-klein");
-  const tooManyRefs = model === "krea-identity-edit" && refs.length > 2;
+  const tooManyRefs = (model === "krea-identity-edit" && refs.length > 2) || (model === "qwen-image-edit" && refs.length > 3);
   const [consent, setConsent] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -106,7 +106,7 @@ export default function ImageStudio() {
           <div className="space-y-2"><Label>Image model</Label>
             <div className="flex flex-wrap gap-2">{MODELS.map(([v, l]) => <Button key={v} type="button" size="sm" variant={model === v ? "default" : "outline"} aria-pressed={model === v} onClick={() => setModel(v)}>{l}</Button>)}</div>
             <p className="text-xs text-muted-foreground">{MODELS.find(m => m[0] === model)?.[2]}</p>
-            {tooManyRefs && <p className="text-xs text-destructive">Krea Identity Edit uses at most 2 references — remove some or pick another model.</p>}</div>
+            {tooManyRefs && <p className="text-xs text-destructive">{model === "qwen-image-edit" ? "Qwen Image Edit uses at most 3" : "Krea Identity Edit uses at most 2"} references — remove some or pick another model.</p>}</div>
           <div className="space-y-2"><Label>Style</Label>
             <div className="flex flex-wrap gap-2">{STYLES.map(([v, l]) => <Button key={v} type="button" size="sm" variant={style === v ? "default" : "outline"} aria-pressed={style === v} onClick={() => setStyle(v)}>{l}</Button>)}</div></div>
           <div className="space-y-2"><Label>Quality</Label>

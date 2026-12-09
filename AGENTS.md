@@ -36,4 +36,4 @@
 - Resize reference uploads to 2048px (src/lib/reference-image.ts); Sogni rejects huge photos.
 - Image Studio image-to-video handoff passes the selected saved image and editable prompt into the existing film wizard through navigation state; reuse the authenticated planner and renderer rather than introducing a separate generation pipeline.
 - Storyboard scenes pick their render engine per scene through a persisted `videoEngine`; WAN 3 Uncensored builds its own body in _shared/wan3-scene-rules.ts with a frame anchor or loose references, bills Premium Spark only, and never takes H3 fine-tunes.
-- Image Studio models come from IMAGE_STUDIO_MODELS (_shared/seedream-rules.ts); Sogni-native ones use regular Spark.
+- Image Studio models come from IMAGE_STUDIO_MODELS (_shared/seedream-rules.ts) using Sogni workflow aliases; Sogni-native ones (FLUX, Krea, Qwen) use regular Spark.
