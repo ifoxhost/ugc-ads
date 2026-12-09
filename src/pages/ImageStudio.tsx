@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { prepareReferenceImage } from "@/lib/reference-image";
 import { Copy, Download, ImageIcon, Loader2, RefreshCw, Upload, Video, X } from "lucide-react";
 import { toast } from "sonner";
@@ -28,6 +28,10 @@ export default function ImageStudio() {
   const [style, setStyle] = useState<string>(DEFAULTS.style);
   const [quality, setQuality] = useState<string>(DEFAULTS.quality);
   const [model, setModel] = useState<string>("flux-3-klein");
+  const [spark, setSpark] = useState<{ premium: number; spark: number } | null>(null);
+  useEffect(() => { supabase.functions.invoke("ugc-studio", { body: { action: "wan3-access" } }).then(({ data }) => { if (typeof data?.premium === "number") setSpark({ premium: data.premium, spark: data.spark }); }); }, []);
+  const noPremium = spark !== null && spark.premium <= 0;
+  useEffect(() => { if (noPremium && model === "seedream") setModel("flux-3-klein"); }, [noPremium, model]);
   const tooManyRefs = (model === "krea-identity-edit" && refs.length > 2) || (model === "qwen-image-edit" && refs.length > 3);
   const [consent, setConsent] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -104,8 +108,9 @@ export default function ImageStudio() {
           <div className="flex items-center justify-between"><legend className="text-sm font-semibold">Settings</legend>
             <Button type="button" variant="ghost" size="sm" onClick={() => { setStyle(DEFAULTS.style); setQuality(DEFAULTS.quality); setRatio(DEFAULTS.ratio); }}>Reset to scene defaults</Button></div>
           <div className="space-y-2"><Label>Image model</Label>
-            <div className="flex flex-wrap gap-2">{MODELS.map(([v, l]) => <Button key={v} type="button" size="sm" variant={model === v ? "default" : "outline"} aria-pressed={model === v} onClick={() => setModel(v)}>{l}</Button>)}</div>
+            <div className="flex flex-wrap gap-2">{MODELS.map(([v, l]) => <Button key={v} type="button" size="sm" variant={model === v ? "default" : "outline"} aria-pressed={model === v} disabled={v === "seedream" && noPremium} title={v === "seedream" && noPremium ? "Needs Premium Spark — your Sogni account has none" : undefined} onClick={() => setModel(v)}>{l}</Button>)}</div>
             <p className="text-xs text-muted-foreground">{MODELS.find(m => m[0] === model)?.[2]}</p>
+            {spark && <p className={`text-xs ${spark.spark < 20 ? "text-destructive" : "text-muted-foreground"}`}>Sogni balance: {Math.floor(spark.spark).toLocaleString()} Spark · {Math.floor(spark.premium).toLocaleString()} Premium Spark{noPremium ? " — Seedream is unavailable until Premium Spark is added." : ""}{spark.spark < 20 ? " Spark is running low, so images may fail." : ""}</p>}
             {tooManyRefs && <p className="text-xs text-destructive">{model === "qwen-image-edit" ? "Qwen Image Edit uses at most 3" : "Krea Identity Edit uses at most 2"} references — remove some or pick another model.</p>}</div>
           <div className="space-y-2"><Label>Style</Label>
             <div className="flex flex-wrap gap-2">{STYLES.map(([v, l]) => <Button key={v} type="button" size="sm" variant={style === v ? "default" : "outline"} aria-pressed={style === v} onClick={() => setStyle(v)}>{l}</Button>)}</div></div>
