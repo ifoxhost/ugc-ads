@@ -32,7 +32,7 @@
 - Scene video queues atomically persist each pending scene and batch cursor and run through the shared authenticated scheduled poller under an owner-scoped expiring lease; Cloudinary saves canonical completed clips' last frames so closing the browser cannot interrupt scene continuity, while final FFmpeg joining remains browser-only.
 - Sogni pauses surface failure-event messages and retain the accepted job/attempt; explicit capacity Resume reuses that job, never approving safety/likeness/cost reviews or charging another plan credit.
 - Image Studio settings (style, quality, ratio) default to storyboard scene-image values via _shared/image-studio-rules.ts; quality only scales Seedream dimensions.
-- Image Studio reads owner-scoped saved jobs with a cancellation-safe polling hook; reloads resume accepted workflows without regeneration, and previews keep each job's aspect ratio.
+- Image Studio polls owner-scoped saved jobs; reloads resume accepted workflows without regenerating.
 - Resize reference uploads to 2048px (src/lib/reference-image.ts); Sogni rejects huge photos.
 - Image Studio image-to-video handoff passes the selected saved image and editable prompt into the existing film wizard through navigation state; reuse the authenticated planner and renderer rather than introducing a separate generation pipeline.
 - Storyboard scenes pick their render engine per scene through a persisted `videoEngine`; WAN 3 Uncensored builds its own body in _shared/wan3-scene-rules.ts with a frame anchor or loose references, bills Premium Spark only, and never takes H3 fine-tunes.
