@@ -36,3 +36,4 @@
 - Reference uploads are resized in the browser (src/lib/reference-image.ts) to a 2048px long edge; Sogni returns ASSET_NOT_FOUND for very large photos.
 - Image Studio image-to-video handoff passes the selected saved image and editable prompt into the existing film wizard through navigation state; reuse the authenticated planner and renderer rather than introducing a separate generation pipeline.
 - Storyboard scenes pick their render engine per scene through a persisted `videoEngine`; WAN 3 Uncensored builds its own body in _shared/wan3-scene-rules.ts with a frame anchor or loose references, bills Premium Spark only, and never takes H3 fine-tunes.
+- Image Studio offers FLUX 3 Klein (default), Krea Identity Edit (max 2 refs) and Seedream via IMAGE_STUDIO_MODELS in _shared/seedream-rules.ts; Sogni-native models run on regular Spark, vendor models need Premium Spark.

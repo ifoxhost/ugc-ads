@@ -16,6 +16,7 @@ import ImageVideoDialog from "@/components/ugc/ImageVideoDialog";
 const RATIOS = ["1:1", "4:5", "9:16", "16:9"] as const;
 const STYLES = [["cinematic", "Cinematic realism"], ["lifestyle", "Lifestyle"], ["studio", "Studio"], ["editorial", "Editorial"]] as const;
 const QUALITIES = [["full", "Full (scene default)"], ["draft", "Draft (half size)"]] as const;
+const MODELS = [["flux-3-klein", "FLUX 3 Klein", "Regular Spark · up to 6 references"], ["krea-identity-edit", "Krea Identity Edit", "Regular Spark · keeps exact likeness · up to 2 references"], ["seedream", "Seedream 5.5 Uncensored", "Premium Spark only"]] as const;
 const DEFAULTS = { style: "cinematic", quality: "full", ratio: "9:16" } as const;
 
 export default function ImageStudio() {
@@ -26,6 +27,8 @@ export default function ImageStudio() {
   const [ratio, setRatio] = useState<(typeof RATIOS)[number]>(DEFAULTS.ratio);
   const [style, setStyle] = useState<string>(DEFAULTS.style);
   const [quality, setQuality] = useState<string>(DEFAULTS.quality);
+  const [model, setModel] = useState<string>("flux-3-klein");
+  const tooManyRefs = model === "krea-identity-edit" && refs.length > 2;
   const [consent, setConsent] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -62,7 +65,7 @@ export default function ImageStudio() {
   async function generate() {
     setBusy(true);
     try {
-      const { data, error } = await supabase.functions.invoke("ugc-studio", { body: { action: "ref-image", prompt, references: refs, count, aspectRatio: ratio, style, quality, consent } });
+      const { data, error } = await supabase.functions.invoke("ugc-studio", { body: { action: "ref-image", prompt, references: refs, count, aspectRatio: ratio, style, quality, model, consent } });
       if (error || data?.error) { if (!data?.adIds?.length) throw new Error(await functionError(error, data)); toast.error(data.error); }
       const ids: string[] = data.adIds || [];
       refresh();
@@ -100,6 +103,10 @@ export default function ImageStudio() {
         <fieldset className="space-y-4 rounded-lg border border-border p-4" aria-label="Image settings">
           <div className="flex items-center justify-between"><legend className="text-sm font-semibold">Settings</legend>
             <Button type="button" variant="ghost" size="sm" onClick={() => { setStyle(DEFAULTS.style); setQuality(DEFAULTS.quality); setRatio(DEFAULTS.ratio); }}>Reset to scene defaults</Button></div>
+          <div className="space-y-2"><Label>Image model</Label>
+            <div className="flex flex-wrap gap-2">{MODELS.map(([v, l]) => <Button key={v} type="button" size="sm" variant={model === v ? "default" : "outline"} aria-pressed={model === v} onClick={() => setModel(v)}>{l}</Button>)}</div>
+            <p className="text-xs text-muted-foreground">{MODELS.find(m => m[0] === model)?.[2]}</p>
+            {tooManyRefs && <p className="text-xs text-destructive">Krea Identity Edit uses at most 2 references — remove some or pick another model.</p>}</div>
           <div className="space-y-2"><Label>Style</Label>
             <div className="flex flex-wrap gap-2">{STYLES.map(([v, l]) => <Button key={v} type="button" size="sm" variant={style === v ? "default" : "outline"} aria-pressed={style === v} onClick={() => setStyle(v)}>{l}</Button>)}</div></div>
           <div className="space-y-2"><Label>Quality</Label>
@@ -108,7 +115,7 @@ export default function ImageStudio() {
             <div className="flex flex-wrap gap-2">{RATIOS.map(r => <Button key={r} type="button" size="sm" variant={ratio === r ? "default" : "outline"} aria-pressed={ratio === r} onClick={() => setRatio(r)}>{r}</Button>)}</div></div>
         </fieldset>
         <label className="flex items-start gap-3 text-sm"><Checkbox checked={consent} onCheckedChange={v => setConsent(v === true)} aria-label="Likeness permission" className="mt-0.5" /><span>I am 18 or older and have permission to use the people shown in these references.</span></label>
-        <Button className="w-full" disabled={busy || uploading || !refs.length || !prompt.trim() || !consent} onClick={() => void generate()}>
+        <Button className="w-full" disabled={busy || uploading || tooManyRefs || !refs.length || !prompt.trim() || !consent} onClick={() => void generate()}>
           {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ImageIcon className="mr-2 h-4 w-4" />}Generate {count} image{count > 1 ? "s" : ""}
         </Button>
         <p className="text-xs text-muted-foreground">1 credit per finished image.</p>

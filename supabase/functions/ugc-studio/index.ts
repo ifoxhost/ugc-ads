@@ -7,7 +7,7 @@ import { screenplayText } from "../_shared/screenplay-text.ts";
 import { STORY_FIDELITY, storyBrief } from "../_shared/story-fidelity.ts";
 import { submitSeedreamImage } from "../_shared/sogni-image.ts";
 import { finishSeedreamJob } from "../_shared/seedream-job.ts";
-import { SEEDREAM_MODEL } from "../_shared/seedream-rules.ts";
+import { SEEDREAM_MODEL, IMAGE_STUDIO_MODELS, imageModelValidation } from "../_shared/seedream-rules.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@4";
@@ -107,18 +107,19 @@ Deno.serve(async req=>{
    return json({deleted:true});
   }
   if(body?.action==="ref-image"){
-   const RefInput=z.object({prompt:z.string().trim().min(1).max(4000),references:z.array(z.string().url().refine(v=>v.startsWith("https://"))).min(1).max(6),count:z.number().int().min(1).max(4),aspectRatio:z.enum(["1:1","4:5","9:16","16:9"]),style:z.enum(["cinematic","lifestyle","studio","editorial"]).default(IMAGE_STUDIO_DEFAULTS.style),quality:z.enum(["full","draft"]).default(IMAGE_STUDIO_DEFAULTS.quality),consent:z.literal(true)});
+   const RefInput=z.object({prompt:z.string().trim().min(1).max(4000),references:z.array(z.string().url().refine(v=>v.startsWith("https://"))).min(1).max(6),count:z.number().int().min(1).max(4),aspectRatio:z.enum(["1:1","4:5","9:16","16:9"]),style:z.enum(["cinematic","lifestyle","studio","editorial"]).default(IMAGE_STUDIO_DEFAULTS.style),quality:z.enum(["full","draft"]).default(IMAGE_STUDIO_DEFAULTS.quality),model:z.enum(["seedream","flux-3-klein","krea-identity-edit"]).default("seedream"),consent:z.literal(true)});
    const p=RefInput.safeParse(body);if(!p.success)return json({error:"Add at least one reference, a prompt, up to 4 results and confirm likeness permission.",details:p.error.flatten()},400);
+   const modelError=imageModelValidation(p.data.model,p.data.references);if(modelError)return json({error:modelError},400);const studioModel=IMAGE_STUDIO_MODELS[p.data.model];
    if(!sogniConfigured())return json({error:"The image model needs the connected Sogni account. No credit was charged."},503);
    const {data:admin}=await sb.rpc("has_role",{_user_id:user.id,_role:"admin"});
    const {data:sub}=await sb.from("subscriptions").select("credits,credits_used,renew_date").eq("user_id",user.id).eq("status","active").maybeSingle();
    if(!admin&&(!sub||new Date(sub.renew_date)<=new Date()||sub.credits-sub.credits_used<p.data.count))return json({error:`An active plan with ${p.data.count} available credit${p.data.count>1?"s":""} is required.`,code:"NO_SUBSCRIPTION"},402);
    const prompt=enforceVisualQuality(styledPrompt(p.data.prompt,p.data.style));const jobs:string[]=[];
    for(let i=0;i<p.data.count;i++){
-    const {data:ad,error}=await sb.from("generated_ads").insert({user_id:user.id,email:user.email||"",product_image_url:p.data.references[0],style_template:"ugc-image",aspect_ratio:p.data.aspectRatio,status:"processing",ad_copy:{productName:"Reference image",referenceImageStudio:true,prompt:p.data.prompt,imageStyle:p.data.style,imageQuality:p.data.quality,references:p.data.references,variation:i+1,imageEngine:"seedream",imageModel:SEEDREAM_MODEL,pipelineStage:"generating image"},prompt_used:p.data.prompt}).select("id,ad_copy").single();
+    const {data:ad,error}=await sb.from("generated_ads").insert({user_id:user.id,email:user.email||"",product_image_url:p.data.references[0],style_template:"ugc-image",aspect_ratio:p.data.aspectRatio,status:"processing",ad_copy:{productName:"Reference image",referenceImageStudio:true,prompt:p.data.prompt,imageStyle:p.data.style,imageQuality:p.data.quality,references:p.data.references,variation:i+1,imageEngine:"seedream",imageModel:studioModel.id,imageModelLabel:studioModel.label,pipelineStage:"generating image"},prompt_used:p.data.prompt}).select("id,ad_copy").single();
     if(error||!ad)return json({error:"Could not start the image job.",adIds:jobs},500);
-    try{const job=await submitSeedreamImage(ad.id,`${prompt}\nVariation ${i+1} of ${p.data.count}: keep the same subjects, vary pose, framing or moment naturally.`,p.data.references,p.data.aspectRatio,true,qualityScale(p.data.quality));
-     await sb.from("generated_ads").update({ad_copy:{...ad.ad_copy,seedream:{workflowId:job.workflowId,state:"queued"},pipelineStage:"Seedream image queued"}}).eq("id",ad.id);jobs.push(ad.id);}
+    try{const job=await submitSeedreamImage(ad.id,`${prompt}\nVariation ${i+1} of ${p.data.count}: keep the same subjects, vary pose, framing or moment naturally.`,p.data.references,p.data.aspectRatio,true,qualityScale(p.data.quality),studioModel.id);
+     await sb.from("generated_ads").update({ad_copy:{...ad.ad_copy,seedream:{workflowId:job.workflowId,state:"queued"},pipelineStage:`${studioModel.label} image queued`}}).eq("id",ad.id);jobs.push(ad.id);}
     catch(e){const message=e instanceof Error?e.message:"Image could not start.";await sb.from("generated_ads").update({status:"failed",ad_copy:{...ad.ad_copy,error:message,pipelineStage:"failed"}}).eq("id",ad.id);return json({error:message,adIds:jobs},jobs.length?200:502);}
    }
    return json({adIds:jobs});
