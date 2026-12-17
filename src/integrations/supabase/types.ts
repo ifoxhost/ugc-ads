@@ -417,6 +417,79 @@ export type Database = {
         }
         Relationships: []
       }
+      render_lab_jobs: {
+        Row: {
+          aspect: string
+          audio_start: number
+          completed_at: string | null
+          consent: boolean
+          created_at: string
+          error_message: string | null
+          id: string
+          inputs: NonNullable<Json>
+          operation: string
+          prompt: string
+          provider_job_id: string | null
+          result_bytes: number | null
+          result_format: string | null
+          result_sha256: string | null
+          seconds: number
+          seed: number
+          status: string
+          submitted_at: string | null
+          updated_at: string
+          user_id: string
+          video_start: number
+        }
+        ComputedFields: never
+        Insert: {
+          aspect: string
+          audio_start?: number
+          completed_at?: string | null
+          consent?: boolean
+          created_at?: string
+          error_message?: string | null
+          id: string
+          inputs?: NonNullable<Json>
+          operation: string
+          prompt: string
+          provider_job_id?: string | null
+          result_bytes?: number | null
+          result_format?: string | null
+          result_sha256?: string | null
+          seconds: number
+          seed: number
+          status?: string
+          submitted_at?: string | null
+          updated_at?: string
+          user_id: string
+          video_start?: number
+        }
+        Update: {
+          aspect?: string
+          audio_start?: number
+          completed_at?: string | null
+          consent?: boolean
+          created_at?: string
+          error_message?: string | null
+          id?: string
+          inputs?: NonNullable<Json>
+          operation?: string
+          prompt?: string
+          provider_job_id?: string | null
+          result_bytes?: number | null
+          result_format?: string | null
+          result_sha256?: string | null
+          seconds?: number
+          seed?: number
+          status?: string
+          submitted_at?: string | null
+          updated_at?: string
+          user_id?: string
+          video_start?: number
+        }
+        Relationships: []
+      }
       subscriptions: {
         Row: {
           amount: number
@@ -812,6 +885,10 @@ export type Database = {
           _role: Database["public"]["Enums"]["app_role"]
           _user_id: string
         }
+        Returns: boolean
+      }
+      is_render_lab_owner: {
+        Args: Record<PropertyKey, never>
         Returns: boolean
       }
       queue_storyboard_scene: {

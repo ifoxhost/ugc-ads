@@ -8,6 +8,7 @@ import Home from "./pages/Home";
 import UGCGenerator from "./pages/UGCGenerator";
 import Library from "./pages/Library";
 import ImageStudio from "./pages/ImageStudio";
+import RenderLab from "./pages/RenderLab";
 import Pipeline from "./pages/Pipeline";
 import Help from "./pages/Help";
 import Account from "./pages/Account";
@@ -103,6 +104,7 @@ const App = () => (
                   <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
                   <Route path="/create" element={<ProtectedRoute><UGCGenerator /></ProtectedRoute>} />
                   <Route path="/image-studio" element={<ProtectedRoute><ImageStudio /></ProtectedRoute>} />
+                  <Route path="/render-lab" element={<ProtectedRoute><RenderLab /></ProtectedRoute>} />
                   <Route path="/library" element={<ProtectedRoute><Library /></ProtectedRoute>} />
                   <Route path="/pipeline" element={<ProtectedRoute><Pipeline /></ProtectedRoute>} />
                   <Route path="/trash" element={<ProtectedRoute><Trash /></ProtectedRoute>} />

@@ -1,3 +1,4 @@
 # Shared function conventions
 - Film planning uses numbered required scene slots and accepts only a complete validated plan; correct completed schema mismatches at most once, never pad scenes or replay provider refusals, to preserve duration and story fidelity.
 - Sogni text handling accepts streamed deltas, terminal message snapshots and ordinary completions; preserve refusals and reject damaged streams, logging format metadata only so valid replies are not lost or private drafts exposed.
+- Render Lab is an owner-only pilot: every `render-lab` edge action is gated by the `is_render_lab_owner()` database check (one account id AND the admin role) for the caller's verified token; the id and Runpod settings stay out of browser-imported modules, jobs and `ugc-renders` files are server-written only, and a request is sent to the worker at most once with no automatic resubmission or plan-credit charge.

@@ -1,6 +1,6 @@
 import BrandMark from "@/components/ugc/BrandMark";
 import { useState, useEffect } from "react";
-import { Library, HelpCircle, User, Home, Wand2, LogIn, Shield, LayoutDashboard, Trash2, Sparkles, Clapperboard } from "lucide-react";
+import { Library, HelpCircle, User, Home, Wand2, LogIn, Shield, LayoutDashboard, Trash2, Sparkles, Clapperboard, FlaskConical } from "lucide-react";
 import { NavLink, useNavigate, useLocation } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -21,6 +21,7 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { useUser } from "@/hooks/useUser";
 import { useCreateSubmit } from "@/hooks/useCreateSubmit";
+import { useRenderLabAccess } from "@/components/ugc/render-lab/useRenderLab";
 
 const Sidebar = () => {
   const isMobile = useIsMobile();
@@ -29,6 +30,8 @@ const Sidebar = () => {
   const { isAdmin } = useAuth();
   const { user, getUserInitials } = useUser();
   const { triggerSubmit } = useCreateSubmit();
+  const { allowed: renderLabAllowed } = useRenderLabAccess();
+  const labItems = renderLabAllowed ? [{ to: "/render-lab", icon: FlaskConical, label: "Render Lab" }] : [];
   
   const isOnCreatePage = location.pathname === "/create";
   const [showTooltip, setShowTooltip] = useState(false);
@@ -54,6 +57,7 @@ const Sidebar = () => {
     { to: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
     { to: "/create", icon: Wand2, label: "Create" },
     { to: "/image-studio", icon: Sparkles, label: "Image Studio" },
+    ...labItems,
     { to: "/library", icon: Library, label: "Library" },
     { to: "/pipeline", icon: Clapperboard, label: "Film Pipeline" },
     { to: "/trash", icon: Trash2, label: "Trash" },
@@ -65,6 +69,7 @@ const Sidebar = () => {
     { to: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
     { to: "/create", icon: Wand2, label: "Create" },
     { to: "/image-studio", icon: Sparkles, label: "Image Studio" },
+    ...labItems,
     { to: "/library", icon: Library, label: "Library" },
     { to: "/pipeline", icon: Clapperboard, label: "Film Pipeline" },
     { to: "/trash", icon: Trash2, label: "Trash" },
