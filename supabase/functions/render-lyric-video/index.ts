@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { retiredWhenRunpod } from "../_shared/legacy-generation-gate.ts";
 import { requireSecrets, jsonError } from "../_shared/startup-checks.ts";
 import {
   getKieModel, submitKieClip, klingDuration, seedanceDuration,
@@ -14,6 +15,8 @@ const corsHeaders = {
 
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+  const retired = retiredWhenRunpod(corsHeaders);
+  if (retired) return retired;
   try {
     let env: Record<string, string>;
     try {

@@ -103,7 +103,7 @@ async function stage(sb: SupabaseClient, userId: string, requestId: string, name
  * Make sure this request id has been sent to the worker at most once. A request that already left staging is
  * returned as it is and never sent again; anything that fails before sending is discarded without a charge.
  */
-export async function ensureRender(sb: SupabaseClient, gate: ProviderGate, req: RenderRequest, retried = false): Promise<JobRow> {
+export async function ensureRender(sb: SupabaseClient, gate: ProviderGate, req: RenderRequest): Promise<JobRow> {
   if (!isUuidV4(req.requestId)) throw new RenderError("Invalid render request.");
   const { data: existing } = await sb.from(TABLE).select().eq("id", req.requestId).maybeSingle();
   if (existing && existing.user_id !== req.userId) throw new RenderError("Render not found.", 404);
@@ -122,14 +122,26 @@ export async function ensureRender(sb: SupabaseClient, gate: ProviderGate, req: 
   if (video) { const bad = sourceError(video, req.userId, "video"); if (bad) throw new RenderError(bad); plan.push({ name: "source.mp4", source: video }); }
   if (audio) { const bad = sourceError(audio, req.userId, "audio"); if (bad) throw new RenderError(bad); plan.push({ name: inputName("audio", 0, sourceExt(audio)), source: audio }); }
 
+  let mine = false;
   if (!existing) {
     const { error } = await sb.from(TABLE).insert({
       id: req.requestId, user_id: req.userId, ad_id: req.adId || null, scene_id: req.sceneId || null, purpose: req.purpose, part: req.part || 0, provider: "runpod",
       operation: req.operation, prompt: req.prompt.trim(), aspect: req.aspect, seconds, seed, audio_start: audioStart, video_start: videoStart,
       inputs: plan.map(p => ({ name: p.name, source: p.source.kind })), consent: req.consent === true, status: "staging",
     });
-    if (error?.code === "23505" && !retried) return ensureRender(sb, gate, req, true);
-    if (error) throw new RenderError("Could not prepare this render. Nothing was sent.", 500, "RENDER_STAGE");
+    if (error && error.code !== "23505") throw new RenderError("Could not prepare this render. Nothing was sent.", 500, "RENDER_STAGE");
+    mine = !error;
+  }
+  if (!mine) {
+    // Another call may be preparing this request right now, so its files are left alone. Only a preparation
+    // untouched for two minutes (a crashed call) is taken over, and by exactly one caller.
+    const cutoff = new Date(Date.now() - SUBMIT_GRACE_MS).toISOString();
+    const { data: taken } = await sb.from(TABLE).update({ status: "staging" }).eq("id", req.requestId).eq("user_id", req.userId).eq("status", "staging").lt("updated_at", cutoff).select().maybeSingle();
+    if (!taken) {
+      const current = await loadRender(sb, req.userId, req.requestId);
+      if (current) return current;
+      throw new RenderError("Could not prepare this render. Nothing was sent.", 500, "RENDER_STAGE");
+    }
   }
   const { userId, requestId } = req;
   const discard = async (message: string, status = 400, code = "RENDER_INPUT"): Promise<never> => {
@@ -215,13 +227,16 @@ export async function resultBytes(sb: SupabaseClient, row: JobRow): Promise<Uint
   const { data, error } = await bucket(sb).download(renderPath(row.user_id, row.id, `result.${row.result_format}`));
   if (error || !data) throw new Error("The verified result could not be read. Checking again shortly.");
   const bytes = new Uint8Array(await data.arrayBuffer());
-  if (bytes.length !== Number(row.result_bytes)) throw new Error("The verified result changed in storage, so it was not used.");
+  if (bytes.length !== Number(row.result_bytes) || createHash("sha256").update(bytes).digest("hex") !== String(row.result_sha256 || "").toLowerCase()) throw new Error("The verified result changed in storage, so it was not used.");
   return bytes;
 }
 export async function resultReadUrl(sb: SupabaseClient, row: JobRow, seconds = 600): Promise<string> {
   const path = renderPath(row.user_id, row.id, `result.${row.result_format}`);
   const { data } = await bucket(sb).createSignedUrl(path, seconds);
   if (!data?.signedUrl || !signedUrlMatches(data.signedUrl, storageUrl(), "read", path)) throw new Error("Could not create a private link for a saved part.");
+  // The file is checked against the verified checksum again before anything else is allowed to read it.
+  const stored = await sha256Of(data.signedUrl);
+  if (!stored || !row.result_sha256 || !resultVerified({ bytes: Number(row.result_bytes), sha256: String(row.result_sha256).toLowerCase() }, stored)) throw new Error("A saved part changed in storage, so it was not used.");
   return data.signedUrl;
 }
 export function renderStage(row: JobRow, note?: string): string {

@@ -127,7 +127,14 @@ async function driveParts(sb: SupabaseClient, gate: ProviderGate, o: { userId: s
     if (!row || row.status === "staging") {
       const spec = await o.spec(part, i, () => partFrame(sb, o.userId, o.parts, i - 1, o.save));
       try { row = await ensureRender(sb, gate, { ...spec, requestId: part.id, userId: o.userId, adId: o.adId, sceneId: o.sceneId || null, purpose: o.purpose, part: i, aspect: o.aspect, seconds: part.seconds }); }
-      catch (e) { if (e instanceof RenderError && e.code === "RENDER_BUSY") return { state: "running", status: "Waiting for a free render slot" }; throw e; }
+      catch (e) {
+        if (e instanceof RenderError && e.code === "RENDER_BUSY") return { state: "running", status: "Waiting for a free render slot" };
+        // Switching the worker off never fails a shot that is part-way through; it waits until the worker is back.
+        if (e instanceof RenderError && e.code === "RENDER_NOT_READY") return { state: "running", status: "Paused · the render worker is switched off" };
+        throw e;
+      }
+      // Still being prepared by another check: nothing has been sent yet, so nothing is counted or charged.
+      if (row.status === "staging") return { state: "running", status: `${total > 1 ? `part ${i + 1} of ${total} · ` : ""}Preparing` };
       if (row.status !== "failed") await o.accepted?.(i);
     }
     let note: string | undefined;
@@ -155,7 +162,10 @@ async function joinParts(sb: SupabaseClient, userId: string, parts: PartState[],
   }
   const ids = parts.map(p => String(p.cloud));
   const bytes = await cloudJoin(env, ids);
-  await cloudDestroy(env, ids);
+  // Forget the temporary copies before deleting them, so a save that fails afterwards simply uploads and joins again.
+  for (const i of parts.keys()) parts[i] = { ...parts[i], cloud: null };
+  await save(parts);
+  await cloudDestroy(env, ids).catch(() => undefined);
   return bytes;
 }
 const partHint = (index: number, total: number) => total === 1 ? "" : `Part ${index + 1} of ${total} of one continuous shot: ${index === 0 ? "begin the action" : "continue the action seamlessly"}${index === total - 1 ? " and complete it" : ""}.`;
@@ -298,14 +308,13 @@ async function advanceTalk(sb: SupabaseClient, gate: ProviderGate, ad: Ad, admin
   if (progress.state === "running") { const stage = `Talking video · ${progress.status}`; await patchAd(sb, ad.user_id, ad.id, c => ({ ...c, pipelineStage: stage })); return { adId: ad.id, status: "processing", stage }; }
   const fresh = await readAd(sb, ad.user_id, ad.id);
   if (!await claimStep(sb, fresh, "parts", "joining")) return { adId: ad.id, status: "processing", stage: "Joining the parts" };
-  let bytes: Uint8Array;
-  try { bytes = await joinParts(sb, ad.user_id, parts, save); }
+  let videoUrl: string;
+  try { videoUrl = await publish(sb, `${ad.user_id}/ugc-${ad.id}.mp4`, await joinParts(sb, ad.user_id, parts, save), "video/mp4"); }
   catch (e) {
     // Every part is saved; put the job back so the next check tries the join again.
     await patchAd(sb, ad.user_id, ad.id, c => ({ ...c, render: { ...c.render, state: "parts" } }));
     return { adId: ad.id, status: "processing", stage: e instanceof Error ? e.message : "Joining will be tried again" };
   }
-  const videoUrl = await publish(sb, `${ad.user_id}/ugc-${ad.id}.mp4`, bytes, "video/mp4");
   const saved = await patchAd(sb, ad.user_id, ad.id, c => ({ ...c, pipelineStage: "done", completedVideoUrl: videoUrl, error: null, render: { ...c.render, state: "done" } }), { status: "completed", generated_video_url: videoUrl, video_duration: Number(render.audio?.seconds) || null, completed_at: new Date().toISOString() });
   await sb.from("notifications").insert({ user_id: ad.user_id, type: "ad_completed", title: "Your UGC video ad is ready", body: String(saved.productName || "Video ad"), url: `/library?ad=${ad.id}` });
   return { adId: ad.id, status: "completed", videoUrl };

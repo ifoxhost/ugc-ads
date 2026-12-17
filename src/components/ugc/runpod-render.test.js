@@ -33,7 +33,7 @@ function query(name) {
   };
   const api = {
     select: () => api, insert: v => { op = "insert"; payload = v; return api; }, update: v => { op = "update"; payload = structuredClone(v); return api; }, delete: () => { op = "delete"; return api; },
-    eq: (k, v) => { filters.push(r => field(r, k) === v); return api; }, in: (k, vs) => { filters.push(r => vs.includes(field(r, k))); return api; }, is: (k, v) => { filters.push(r => (field(r, k) ?? null) === v); return api; },
+    eq: (k, v) => { filters.push(r => field(r, k) === v); return api; }, in: (k, vs) => { filters.push(r => vs.includes(field(r, k))); return api; }, lt: (k, v) => { filters.push(r => field(r, k) != null && field(r, k) < v); return api; }, is: (k, v) => { filters.push(r => (field(r, k) ?? null) === v); return api; },
     order: () => api, limit: () => api, maybeSingle: () => run().then(r => ({ data: r.data?.[0] || null, error: r.error })), single: () => api.maybeSingle(), then: (a, b) => run().then(a, b),
   };
   return api;
@@ -333,8 +333,35 @@ test("in the studio, every new image and video takes the worker path before any 
   expect(runner).toContain('if (gate.provider === "runpod" && !gate.ready) throw');
 });
 test("older generation routes refuse new work once the switch is on", () => {
-  for (const name of ["generate-ugc-ad", "submit-ugc-image-ad", "submit-video-ad", "submit-ugc-request", "regenerate-scene-image", "regenerate-scene-video", "regenerate-all-scenes", "retry-failed-scenes", "submit-lyric-video"]) {
+  for (const name of ["generate-ugc-ad", "submit-ugc-image-ad", "submit-video-ad", "submit-ugc-request", "regenerate-scene-image", "regenerate-scene-video", "regenerate-all-scenes", "retry-failed-scenes", "submit-lyric-video", "render-lyric-video"]) {
     const text = read(`supabase/functions/${name}/index.ts`);
     expect([name, text.includes("retiredWhenRunpod(corsHeaders)") && text.indexOf("if (retired) return retired;") < text.search(/await req\.(json|text|formData)\(/)]).toEqual([name, true]);
   }
+});
+
+test("two checks preparing the same request at once send it once and neither discards the other's files", async () => {
+  put("product-images", `${UID}/a.png`, png());
+  const req = request();
+  const [a, b] = await Promise.all([ensureRender(sb, renderGate(), req), ensureRender(sb, renderGate(), req)]);
+  expect(world.runs.length).toBe(1); expect(a.id).toBe(b.id);
+  expect(world.tables.ugc_render_jobs.length).toBe(1); expect(world.tables.ugc_render_jobs[0].status).toBe("queued");
+});
+test("a preparation left behind by a crashed call is taken over once, only after two minutes", async () => {
+  put("product-images", `${UID}/a.png`, png());
+  const req = request();
+  world.tables.ugc_render_jobs.push({ id: req.requestId, user_id: UID, status: "staging", updated_at: new Date().toISOString() });
+  expect((await ensureRender(sb, renderGate(), req)).status).toBe("staging"); expect(world.runs.length).toBe(0);
+  world.tables.ugc_render_jobs[0].updated_at = new Date(Date.now() - 200000).toISOString();
+  expect((await ensureRender(sb, renderGate(), req)).status).toBe("queued"); expect(world.runs.length).toBe(1);
+});
+test("a verified result that is later replaced in storage is never saved to the library", async () => {
+  const ad = newAd({ productName: "Serum" });
+  await startRunpodImage(sb, renderGate(), { userId: UID, adId: ad.id, direction: "A serum bottle", aspect: "1:1", product: [], characterPaths: [], consent: false });
+  finishJob("job-1");
+  const job = world.tables.ugc_render_jobs[0];
+  await refreshRender(sb, structuredClone(job)); expect(job.status).toBe("completed");
+  const other = png(); other[100] = 7;
+  world.files.set(`ugc-renders/${UID}/${job.id}/result.png`, { bytes: other, type: "x" });
+  await expect(advanceRunpodAd(sb, renderGate(), UID, ad.id, false)).rejects.toThrow("changed in storage");
+  expect(world.credits).toBe(0); expect(adRow(ad.id).status).toBe("processing");
 });
