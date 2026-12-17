@@ -224,7 +224,7 @@ async function advanceMotion(sb: SupabaseClient, ad: Ad, admin: boolean) {
   for (const [i, row] of rows.entries()) sourceImages.push(await publish(sb, `${ad.user_id}/ugc-${ad.id}-motion-${i + 1}.png`, await resultBytes(sb, row), "image/png"));
   const script = draft.scripts?.[draft.selectedScript] || {};
   const audioUrl = draft.motionVoiceover ? await synthesizeVoice([script.hook, script.body, script.cta].filter(Boolean).join(" "), String(draft.demographics?.gender || "").toLowerCase().startsWith("m") ? "am_michael" : "af_heart") : null;
-  const job = await submitMotionRender(motionKey, buildMotionEdit(sourceImages, copy.motion.captions, audioUrl, draft.aspectRatio, Number(copy.motion.durationSec)));
+  const job = await submitMotionRender(motionKey, buildMotionEdit(sourceImages, copy.motion.captions, audioUrl, draft.aspectRatio, Number(copy.motion.durationSec) as 15 | 30));
   if (!admin) {
     const { data: charged, error } = await sb.rpc("consume_credit", { _user_id: ad.user_id, _amount: MOTION_CREDIT_COST });
     if (error || charged !== true) { await failAd(sb, ad, "No credits left."); return { adId: ad.id, status: "failed", error: "An active plan with available credits is required.", code: "NO_SUBSCRIPTION" }; }

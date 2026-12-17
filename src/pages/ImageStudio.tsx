@@ -12,6 +12,7 @@ import { downloadAsset, functionError } from "@/components/ugc/studio-utils";
 import { useImageStudioResults } from "@/hooks/useImageStudioResults";
 import { imagePending, type ImageResult } from "@/components/ugc/image-result-rules";
 import ImageVideoDialog from "@/components/ugc/ImageVideoDialog";
+import { useRenderProvider } from "@/hooks/useRenderProvider";
 
 const RATIOS = ["1:1", "4:5", "9:16", "16:9"] as const;
 const STYLES = [["cinematic", "Cinematic realism"], ["lifestyle", "Lifestyle"], ["studio", "Studio"], ["editorial", "Editorial"]] as const;
@@ -21,6 +22,9 @@ const DEFAULTS = { style: "cinematic", quality: "full", ratio: "9:16" } as const
 
 export default function ImageStudio() {
   const { user } = useAuth();
+  const provider = useRenderProvider();
+  const runpod = provider.runpod;
+  const maxRefs = runpod ? provider.maxReferences : 6;
   const [refs, setRefs] = useState<string[]>([]);
   const [prompt, setPrompt] = useState("");
   const [count, setCount] = useState(4);
@@ -29,10 +33,11 @@ export default function ImageStudio() {
   const [quality, setQuality] = useState<string>(DEFAULTS.quality);
   const [model, setModel] = useState<string>("flux-3-klein");
   const [spark, setSpark] = useState<{ premium: number; spark: number } | null>(null);
-  useEffect(() => { supabase.functions.invoke("ugc-studio", { body: { action: "wan3-access" } }).then(({ data }) => { if (typeof data?.premium === "number") setSpark({ premium: data.premium, spark: data.spark }); }); }, []);
-  const noPremium = spark !== null && spark.premium <= 0;
+  useEffect(() => { if (provider.loading || runpod) return; supabase.functions.invoke("ugc-studio", { body: { action: "wan3-access" } }).then(({ data }) => { if (typeof data?.premium === "number") setSpark({ premium: data.premium, spark: data.spark }); }); }, [provider.loading, runpod]);
+  const noPremium = !runpod && spark !== null && spark.premium <= 0;
+  useEffect(() => { if (runpod && ratio === "4:5") setRatio(DEFAULTS.ratio); }, [runpod, ratio]);
   useEffect(() => { if (noPremium && model === "seedream") setModel("flux-3-klein"); }, [noPremium, model]);
-  const tooManyRefs = (model === "krea-identity-edit" && refs.length > 2) || (model === "qwen-image-edit" && refs.length > 3);
+  const tooManyRefs = runpod ? refs.length > maxRefs : ((model === "krea-identity-edit" && refs.length > 2) || (model === "qwen-image-edit" && refs.length > 3));
   const [consent, setConsent] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -54,7 +59,7 @@ export default function ImageStudio() {
     setUploading(true);
     try {
       const added: string[] = [];
-      for (const original of Array.from(files).slice(0, 6 - refs.length)) {
+      for (const original of Array.from(files).slice(0, Math.max(0, maxRefs - refs.length))) {
         const file = await prepareReferenceImage(original);
         if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 10 * 1024 * 1024) throw new Error("Use PNG, JPG or WEBP images up to 10 MB.");
         const path = `${user.id}/${crypto.randomUUID()}.${file.type.split("/")[1]}`;
@@ -89,12 +94,12 @@ export default function ImageStudio() {
               <img src={url} alt={`Reference ${i + 1}`} className="h-full w-full object-cover" />
               <Button aria-label={`Remove reference ${i + 1}`} variant="secondary" size="icon" className="absolute right-1 top-1 h-7 w-7" onClick={() => setRefs(r => r.filter((_, n) => n !== i))}><X className="h-3 w-3" /></Button>
             </div>)}
-            {refs.length < 6 && <label className="relative flex aspect-square cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-border bg-secondary/20">
+            {refs.length < maxRefs && <label className="relative flex aspect-square cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-border bg-secondary/20">
               <Upload className="mb-2 h-5 w-5 text-primary" /><span className="text-xs">{uploading ? "Uploading…" : "Add images"}</span>
               <input aria-label="Upload reference images" type="file" multiple accept="image/png,image/jpeg,image/webp" disabled={uploading} className="absolute inset-0 cursor-pointer opacity-0" onChange={e => { void upload(e.target.files); e.target.value = ""; }} />
             </label>}
           </div>
-          <p className="text-xs text-muted-foreground">Up to 6 images · PNG, JPG, WEBP · 10 MB each</p>
+          <p className="text-xs text-muted-foreground">Up to {maxRefs} images · PNG, JPG, WEBP · 10 MB each</p>{runpod && refs.length > maxRefs && <p role="alert" className="text-xs text-destructive">Images now use up to {maxRefs} references. Remove {refs.length - maxRefs} to continue.</p>}
         </div>
         <div className="space-y-2">
           <Label htmlFor="ref-prompt">Prompt</Label>
@@ -107,23 +112,23 @@ export default function ImageStudio() {
         <fieldset className="space-y-4 rounded-lg border border-border p-4" aria-label="Image settings">
           <div className="flex items-center justify-between"><legend className="text-sm font-semibold">Settings</legend>
             <Button type="button" variant="ghost" size="sm" onClick={() => { setStyle(DEFAULTS.style); setQuality(DEFAULTS.quality); setRatio(DEFAULTS.ratio); }}>Reset to scene defaults</Button></div>
-          <div className="space-y-2"><Label>Image model</Label>
+          {!runpod && <div className="space-y-2"><Label>Image model</Label>
             <div className="flex flex-wrap gap-2">{MODELS.map(([v, l]) => <Button key={v} type="button" size="sm" variant={model === v ? "default" : "outline"} aria-pressed={model === v} disabled={v === "seedream" && noPremium} title={v === "seedream" && noPremium ? "Needs Premium Spark — your Sogni account has none" : undefined} onClick={() => setModel(v)}>{l}</Button>)}</div>
             <p className="text-xs text-muted-foreground">{MODELS.find(m => m[0] === model)?.[2]}</p>
             {spark && <p className={`text-xs ${spark.spark < 20 ? "text-destructive" : "text-muted-foreground"}`}>Sogni balance: {Math.floor(spark.spark).toLocaleString()} Spark · {Math.floor(spark.premium).toLocaleString()} Premium Spark{noPremium ? " — Seedream is unavailable until Premium Spark is added." : ""}{spark.spark < 20 ? " Spark is running low, so images may fail." : ""}</p>}
-            {tooManyRefs && <p className="text-xs text-destructive">{model === "qwen-image-edit" ? "Qwen Image Edit uses at most 3" : "Krea Identity Edit uses at most 2"} references — remove some or pick another model.</p>}</div>
+            {tooManyRefs && <p className="text-xs text-destructive">{model === "qwen-image-edit" ? "Qwen Image Edit uses at most 3" : "Krea Identity Edit uses at most 2"} references — remove some or pick another model.</p>}</div>}
           <div className="space-y-2"><Label>Style</Label>
             <div className="flex flex-wrap gap-2">{STYLES.map(([v, l]) => <Button key={v} type="button" size="sm" variant={style === v ? "default" : "outline"} aria-pressed={style === v} onClick={() => setStyle(v)}>{l}</Button>)}</div></div>
-          <div className="space-y-2"><Label>Quality</Label>
-            <div className="flex flex-wrap gap-2">{QUALITIES.map(([v, l]) => <Button key={v} type="button" size="sm" variant={quality === v ? "default" : "outline"} aria-pressed={quality === v} onClick={() => setQuality(v)}>{l}</Button>)}</div></div>
+          {!runpod && <div className="space-y-2"><Label>Quality</Label>
+            <div className="flex flex-wrap gap-2">{QUALITIES.map(([v, l]) => <Button key={v} type="button" size="sm" variant={quality === v ? "default" : "outline"} aria-pressed={quality === v} onClick={() => setQuality(v)}>{l}</Button>)}</div></div>}
           <div className="space-y-2"><Label>Aspect ratio</Label>
-            <div className="flex flex-wrap gap-2">{RATIOS.map(r => <Button key={r} type="button" size="sm" variant={ratio === r ? "default" : "outline"} aria-pressed={ratio === r} onClick={() => setRatio(r)}>{r}</Button>)}</div></div>
+            <div className="flex flex-wrap gap-2">{RATIOS.filter(r => !runpod || r !== "4:5").map(r => <Button key={r} type="button" size="sm" variant={ratio === r ? "default" : "outline"} aria-pressed={ratio === r} onClick={() => setRatio(r)}>{r}</Button>)}</div></div>
         </fieldset>
         <label className="flex items-start gap-3 text-sm"><Checkbox checked={consent} onCheckedChange={v => setConsent(v === true)} aria-label="Likeness permission" className="mt-0.5" /><span>I am 18 or older and have permission to use the people shown in these references.</span></label>
-        <Button className="w-full" disabled={busy || uploading || tooManyRefs || !refs.length || !prompt.trim() || !consent} onClick={() => void generate()}>
+        <Button className="w-full" disabled={busy || uploading || provider.loading || tooManyRefs || !refs.length || !prompt.trim() || !consent} onClick={() => void generate()}>
           {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ImageIcon className="mr-2 h-4 w-4" />}Generate {count} image{count > 1 ? "s" : ""}
         </Button>
-        <p className="text-xs text-muted-foreground">1 credit per finished image.</p>
+        <p className="text-xs text-muted-foreground">1 credit per finished image.{runpod ? " The render worker can take a few minutes to start when it has been idle." : ""}</p>
       </section>
       <section aria-label="Results">
         <div className="mb-4 flex items-center justify-between gap-2"><h2 className="text-lg font-semibold">Results</h2><Button variant="outline" size="sm" onClick={() => { setBrokenImages(new Set()); refresh(); }}><RefreshCw className="mr-2 h-4 w-4" />Refresh status</Button></div>

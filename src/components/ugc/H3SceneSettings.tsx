@@ -7,11 +7,13 @@ import H3LoraPanel from "./H3LoraPanel";
 import { supabase } from "@/integrations/supabase/client";
 import { functionError } from "./studio-utils";
 import { WAN3_RESOLUTIONS, WAN3_SPARK_PER_SECOND, wan3SparkCost } from "../../../supabase/functions/_shared/wan3-scene-rules";
+import { useRenderProvider } from "@/hooks/useRenderProvider";
 import type { H3Lora, H3SceneSettings as Settings } from "../../../supabase/functions/_shared/h3-scene-rules";
 
 type Balances = { premium: number; spark: number };
 
 export default function H3SceneSettings({ value, onChange, onVideo, disabled, duration = 15 }: { value: Settings; onChange: (patch: Settings) => void; onVideo: (file: File) => void; disabled: boolean; duration?: number }) {
+  const provider = useRenderProvider();
   const [catalog, setCatalog] = useState<H3Lora[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -23,7 +25,7 @@ export default function H3SceneSettings({ value, onChange, onVideo, disabled, du
   const resolution = WAN3_RESOLUTIONS.includes(Number(value.wan3Resolution) as (typeof WAN3_RESOLUTIONS)[number]) ? Number(value.wan3Resolution) as (typeof WAN3_RESOLUTIONS)[number] : 720;
   // Community fine-tunes are an H3-only control, so the catalog is fetched for that engine alone.
   useEffect(() => {
-    if (engine !== "h3") { setCatalog([]); setLoading(false); setError(""); return; }
+    if (provider.loading || provider.runpod || engine !== "h3") { setCatalog([]); setLoading(false); setError(""); return; }
     let active = true; setLoading(true); setError(""); setCatalog([]);
     void (async () => {
       try {
@@ -34,9 +36,9 @@ export default function H3SceneSettings({ value, onChange, onVideo, disabled, du
       finally { if (active) setLoading(false); }
     })();
     return () => { active = false; };
-  }, [mode, refresh, engine]);
+  }, [mode, refresh, engine, provider.loading, provider.runpod]);
   useEffect(() => {
-    if (engine !== "wan3") return;
+    if (provider.loading || provider.runpod || engine !== "wan3") return;
     let active = true;
     void (async () => {
       try {
@@ -46,11 +48,25 @@ export default function H3SceneSettings({ value, onChange, onVideo, disabled, du
       } catch { if (active) setBalances(null); }
     })();
     return () => { active = false; };
-  }, [engine]);
+  }, [engine, provider.loading, provider.runpod]);
   const clipSeconds = Math.max(2, Math.min(30, Math.floor(Number(duration) || 15)));
   const referenceSeconds = mode === "references" && value.referenceVideoDuration ? Number(value.referenceVideoDuration) : 0;
   const clipSpark = wan3SparkCost(resolution, clipSeconds);
   const referenceSpark = referenceSeconds ? wan3SparkCost(resolution, 0, referenceSeconds) : 0;
+  if (provider.loading) return null;
+  if (provider.runpod) {
+    const parts = Math.ceil(clipSeconds / provider.partSeconds);
+    return <div className="space-y-4 border-t border-border pt-4">
+      <Label>Scene start</Label>
+      <div role="group" aria-label="Scene start" className="grid gap-2 sm:grid-cols-2">
+        <Button className="h-auto min-h-10 whitespace-normal" variant={mode === "first-frame" ? "secondary" : "outline"} aria-pressed={mode === "first-frame"} disabled={disabled} onClick={() => onChange({ videoMode: "first-frame" })}>Exact opening frame</Button>
+        <Button className="h-auto min-h-10 whitespace-normal" variant={mode === "references" ? "secondary" : "outline"} aria-pressed={mode === "references"} disabled={disabled} onClick={() => onChange({ videoMode: "references" })}>Opening frame + reference photos</Button>
+      </div>
+      <p className="text-xs text-muted-foreground">{parts > 1 ? `This ${clipSeconds}-second scene renders as ${parts} parts of up to ${provider.partSeconds} seconds. Each part continues from the last frame of the one before, then they are joined into one clip. The scene still uses 1 credit.` : "This scene renders as one shot."}{mode === "references" ? ` Up to ${provider.maxReferences} photos are used: the opening frame first, then your character and uploaded photos.` : ""}</p>
+      {value.referenceVideoUrl && <div className="space-y-2"><p className="text-xs text-destructive">Reference videos are not supported by the current renderer. Remove it before rendering this scene.</p><Button variant="outline" size="sm" disabled={disabled} onClick={() => onChange({ referenceVideoPath: null, referenceVideoUrl: null, referenceVideoDuration: null })}><X className="mr-2 h-4 w-4"/>Remove reference video</Button></div>}
+      {!provider.joining && parts > 1 && <p role="alert" className="text-xs text-destructive">Joining parts needs the connected Cloudinary account, so scenes longer than {provider.partSeconds} seconds cannot render yet.</p>}
+    </div>;
+  }
   return <div className="space-y-4 border-t border-border pt-4">
     <Label>Scene video model</Label>
     <div role="group" aria-label="Scene video model" className="grid gap-2 sm:grid-cols-2">

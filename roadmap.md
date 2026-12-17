@@ -1,4 +1,7 @@
 # UGC Ads Studio
+- [x] Reroute image and video generation to the private Runpod worker behind the UGC_RUNPOD_ENABLED switch (off by default); Render Lab, its route, navigation, function and fixed account id removed. 188 tests pass with a mocked worker; live access checks pass; screens checked with the switch on and off using stubbed answers. No real job sent.
+- [ ] Before switching on: owner sets UGC_RUNPOD_ENABLED=true after confirming the worker; then verify one real image, one multi-part scene (Cloudinary join, audio) and one talking video. Waits on the owner's worker and keys.
+- [ ] Old empty render_lab_jobs table is locked and marked retired; deleting it needs the owner to allow breaking database changes in Settings → Agent permissions.
 - [x] Show saved Image Studio prompts with copy/reuse actions and Make Video with an editable prompt; signed-in copy/reuse, exact image/custom-prompt readback in the existing film wizard and 390px layout verified. Six focused tests pass; no paid render started.
 - [x] Delete every non-admin user, keeping both owner admin accounts as requested; verified two accounts remain.
 - [x] Disable email registration and all social sign-in providers; remove social sign-in and registration UI. Current database: 339 users, including 2 admins and 337 non-admin users.
