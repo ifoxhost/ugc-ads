@@ -1,4 +1,4 @@
-// Server-only Runpod rules for the Render Lab. Never import this from browser code.
+// Server-only Runpod rules for the private render worker. Never import this from browser code.
 export const EXPECTED_ENDPOINT_ID = "npyysrpaenyf11";
 export const EXPECTED_STORAGE_HOST = "eqiwbtxomiskpekgrsph.supabase.co";
 /** Queue ttl + execution timeout + margin: after this an unconfirmed job can no longer be running. */
@@ -75,3 +75,17 @@ export function healthSummary(o: HttpOutcome): { state: "warm" | "cold" | "unava
   const n = (v: unknown) => typeof v === "number" && v > 0 ? v : 0;
   return { state: n(workers.idle) + n(workers.ready) + n(workers.running) > 0 ? "warm" : "cold", waiting: n(jobs?.inQueue) + n(jobs?.inProgress) };
 }
+
+export type ProviderGate =
+  | { provider: "legacy" }
+  | { provider: "runpod"; ready: true; base: string; apiKey: string }
+  | { provider: "runpod"; ready: false; reason: "missing" | "mismatch" };
+/** New image and video jobs go to Runpod only when UGC_RUNPOD_ENABLED is exactly "true". Once on, there is no fallback to another provider. */
+export function providerGate(enabled: string | undefined, apiKey: string | undefined, endpointId: string | undefined): ProviderGate {
+  if ((enabled || "").trim().toLowerCase() !== "true") return { provider: "legacy" };
+  const cfg = runpodConfig(apiKey, endpointId);
+  return cfg.ok ? { provider: "runpod", ready: true, base: cfg.base, apiKey: cfg.apiKey } : { provider: "runpod", ready: false, reason: cfg.reason };
+}
+export const NOT_READY_MESSAGE = "Rendering is switched to the new render worker, but it is not connected yet. Nothing was started or charged.";
+/** How many renders one account may have in progress at once. */
+export const MAX_IN_FLIGHT = 12;

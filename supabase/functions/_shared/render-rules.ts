@@ -1,5 +1,5 @@
-// Pure Render Lab rules shared by the browser, the edge function and tests.
-// Nothing private lives here: the owner id and worker endpoint stay server-side.
+// Pure rules for the private render worker (v1 contract), shared by edge functions and tests.
+// Nothing private lives here: keys and the worker endpoint stay in server-only modules.
 export const RENDER_BUCKET = "ugc-renders";
 export const RENDER_ASPECTS = ["16:9", "9:16", "1:1"] as const;
 export const IMAGE_EXTS = ["png", "jpg", "jpeg", "webp"] as const;
@@ -10,6 +10,7 @@ export const PROMPT_MAX = 1600;
 export const SEED_MAX = 2147483647;
 export const OFFSET_MAX = 1800;
 export const OWNED_IMAGE_BUCKETS = ["product-images", "generated-images", "ugc-generated"] as const;
+export const SOURCE_BUCKETS = [...OWNED_IMAGE_BUCKETS, "character-references"] as const;
 
 interface OpSpec { label: string; hint: string; minImages: number; maxImages: number; video: boolean; audio: boolean; format: "png" | "mp4"; imageLabel?: string }
 export const RENDER_OPS = {
@@ -42,7 +43,7 @@ export function inputName(kind: "image" | "video" | "audio", index: number, ext:
   if (!isInputName(name) || (kind === "audio" && !(AUDIO_EXTS as readonly string[]).includes(e)) || (kind === "video" && e !== "mp4")) throw new Error("Unsupported input file.");
   return name;
 }
-/** The only storage paths the lab ever signs: {owner}/{request}/{known file name}. */
+/** The only storage paths ever signed for the worker: {owner}/{request}/{known file name}. */
 export function renderPath(userId: string, requestId: string, name: string): string {
   if (!UUID_ANY.test(userId) || !isUuidV4(requestId) || !(isInputName(name) || RESULT_NAME.test(name))) throw new Error("Invalid render path.");
   return `${userId}/${requestId}/${name}`;
@@ -147,10 +148,77 @@ const NEXT: Record<JobStatus, readonly JobStatus[]> = {
 /** A job is sent to the worker at most once: nothing ever returns to staging or submitting. */
 export const canTransition = (from: JobStatus, to: JobStatus) => NEXT[from].includes(to);
 
-/** Which next steps can start from a finished result. */
-export function nextStepsFor(format: string | null | undefined): RenderOp[] {
-  return format === "png" ? ["image_video", "reference_image", "reference_video", "talk"] : format === "mp4" ? ["video_video", "lip_sync"] : [];
+
+/** Worker shots are 1–5 whole seconds; longer shots are rendered as ordered parts and joined. */
+export const PART_SECONDS = 5;
+export interface RenderPart { index: number; start: number; seconds: number }
+export function planParts(totalSeconds: number): RenderPart[] {
+  if (!Number.isInteger(totalSeconds) || totalSeconds < 1) throw new Error("A shot needs a whole number of seconds, at least 1.");
+  const count = Math.ceil(totalSeconds / PART_SECONDS);
+  const parts = Array.from({ length: count }, (_, index) => ({ index, start: index * PART_SECONDS, seconds: Math.min(PART_SECONDS, totalSeconds - index * PART_SECONDS) }));
+  if (parts[parts.length - 1].start > OFFSET_MAX) throw new Error(`This is longer than the renderer supports (${Math.floor((OFFSET_MAX + PART_SECONDS) / 60)} minutes). Shorten it before rendering; nothing was started or charged.`);
+  return parts;
 }
-export function labAspect(value: string | undefined | null): (typeof RENDER_ASPECTS)[number] {
-  return (RENDER_ASPECTS as readonly string[]).includes(value || "") ? value as (typeof RENDER_ASPECTS)[number] : "9:16";
+/** The worker takes 1–3 reference images: the first character photo, the first product photo, then the rest alternately. */
+export const MAX_REFERENCES = 3;
+export function pickReferences<T>(product: T[], character: T[], max = MAX_REFERENCES): { used: T[]; dropped: number } {
+  const ordered: T[] = [];
+  for (let i = 0; i < Math.max(product.length, character.length); i++) { if (i < character.length) ordered.push(character[i]); if (i < product.length) ordered.push(product[i]); }
+  return { used: ordered.slice(0, max), dropped: Math.max(0, ordered.length - max) };
+}
+// Worker-sized versions of the project's shared quality guidance (the prompt limit is 1,600 characters).
+export const REALISM_SHORT = "Photorealistic, natural skin texture and true colours, plausible lighting; consistent face, eyes, teeth and body proportions; five correct fingers per hand; no extra limbs, warped faces or waxy skin.";
+export const MOTION_SHORT = "Restrained natural movement, stable anatomy and face across frames, natural blinking and lip motion, smooth camera; no flicker, morphing or jitter.";
+export const IDENTITY_SHORT = "Keep every referenced person and product exactly recognisable: same face, hair, skin tone, build, clothing, packaging and colours; change only what the direction asks. One coherent frame, no collage or text.";
+export const FRAME_SHORT = "Continue exactly from the supplied opening frame: same identity, wardrobe, lighting and environment.";
+/** Guidance is always kept whole; only an over-long direction is shortened, at a sentence end, and reported. */
+export function fitPrompt(direction: string, guidance: string[], max = PROMPT_MAX): { prompt: string; trimmed: boolean } {
+  const tail = guidance.map(g => g.trim()).filter(Boolean).join(" ");
+  const text = direction.replace(/\s+/g, " ").trim();
+  if (!text) throw new Error("Add a direction.");
+  const budget = max - tail.length - (tail ? 1 : 0);
+  if (budget < 200) throw new Error("The render guidance leaves no room for a direction.");
+  if (text.length <= budget) return { prompt: tail ? `${text}\n${tail}` : text, trimmed: false };
+  const cut = text.slice(0, budget);
+  const stop = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
+  const kept = (stop > budget * 0.5 ? cut.slice(0, stop + 1) : cut.slice(0, Math.max(cut.lastIndexOf(" "), budget - 40))).trim();
+  return { prompt: tail ? `${kept}\n${tail}` : kept, trimmed: true };
+}
+export const aspectError = (aspect: string) => (RENDER_ASPECTS as readonly string[]).includes(aspect) ? null : "This renderer supports 16:9, 9:16 and 1:1. Choose one of those; nothing was started or charged.";
+
+/** Voiceover length from the file itself (WAV header, or MP3 frame headers). */
+export function audioDuration(b: Uint8Array): number | null {
+  const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const tag = (o: number) => o + 4 <= b.length ? String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]) : "";
+  if (tag(0) === "RIFF" && tag(8) === "WAVE") {
+    let byteRate = 0;
+    for (let o = 12; o + 8 <= b.length;) {
+      const id = tag(o), size = view.getUint32(o + 4, true);
+      if (id === "fmt " && o + 20 <= b.length) byteRate = view.getUint32(o + 16, true);
+      if (id === "data") { const bytes = Math.min(size, b.length - o - 8) || b.length - o - 8; return byteRate > 0 && bytes > 0 ? bytes / byteRate : null; }
+      o += 8 + size + (size % 2);
+    }
+    return null;
+  }
+  let o = 0;
+  if (tag(0).startsWith("ID3") && b.length > 10) o = 10 + ((b[6] & 0x7f) << 21 | (b[7] & 0x7f) << 14 | (b[8] & 0x7f) << 7 | (b[9] & 0x7f));
+  for (; o + 4 <= b.length && o < 65536 + 10; o++) {
+    if (b[o] !== 0xff || (b[o + 1] & 0xe0) !== 0xe0) continue;
+    const version = (b[o + 1] >> 3) & 3, layer = (b[o + 1] >> 1) & 3, rateIndex = (b[o + 2] >> 4) & 15, sampleIndex = (b[o + 2] >> 2) & 3;
+    if (version === 1 || layer !== 1 || rateIndex === 0 || rateIndex === 15 || sampleIndex === 3) continue;
+    const v1 = version === 3;
+    const kbps = (v1 ? [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320] : [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160])[rateIndex];
+    const sampleRate = [44100, 48000, 32000][sampleIndex] / (v1 ? 1 : version === 2 ? 2 : 4);
+    const samples = v1 ? 1152 : 576, mono = (b[o + 3] >> 6) === 3;
+    const side = o + 4 + (v1 ? (mono ? 17 : 32) : (mono ? 9 : 17));
+    if ((tag(side) === "Xing" || tag(side) === "Info") && (view.getUint32(side + 4) & 1) && side + 12 <= b.length) return view.getUint32(side + 8) * samples / sampleRate;
+    return (b.length - o) * 8 / (kbps * 1000);
+  }
+  return null;
+}
+
+/** Cloudinary join of ordered parts: the first part is the base, each later part is spliced on in order. */
+export function spliceTransformation(publicIds: string[]): string {
+  if (publicIds.length < 2 || publicIds.some(id => !/^[A-Za-z0-9/_-]+$/.test(id))) throw new Error("Joining needs at least two saved parts.");
+  return publicIds.slice(1).map(id => `l_video:${id.replace(/\//g, ":")},fl_splice/fl_layer_apply`).join("/");
 }

@@ -620,6 +620,94 @@ export type Database = {
           },
         ]
       }
+      ugc_render_jobs: {
+        Row: {
+          ad_id: string | null
+          aspect: string
+          audio_start: number
+          completed_at: string | null
+          consent: boolean
+          created_at: string
+          error_message: string | null
+          id: string
+          inputs: NonNullable<Json>
+          operation: string
+          part: number
+          prompt: string
+          provider: string
+          provider_job_id: string | null
+          purpose: string
+          result_bytes: number | null
+          result_format: string | null
+          result_sha256: string | null
+          scene_id: string | null
+          seconds: number
+          seed: number
+          status: string
+          submitted_at: string | null
+          updated_at: string
+          user_id: string
+          video_start: number
+        }
+        ComputedFields: never
+        Insert: {
+          ad_id?: string | null
+          aspect: string
+          audio_start?: number
+          completed_at?: string | null
+          consent?: boolean
+          created_at?: string
+          error_message?: string | null
+          id: string
+          inputs?: NonNullable<Json>
+          operation: string
+          part?: number
+          prompt: string
+          provider?: string
+          provider_job_id?: string | null
+          purpose: string
+          result_bytes?: number | null
+          result_format?: string | null
+          result_sha256?: string | null
+          scene_id?: string | null
+          seconds: number
+          seed: number
+          status?: string
+          submitted_at?: string | null
+          updated_at?: string
+          user_id: string
+          video_start?: number
+        }
+        Update: {
+          ad_id?: string | null
+          aspect?: string
+          audio_start?: number
+          completed_at?: string | null
+          consent?: boolean
+          created_at?: string
+          error_message?: string | null
+          id?: string
+          inputs?: NonNullable<Json>
+          operation?: string
+          part?: number
+          prompt?: string
+          provider?: string
+          provider_job_id?: string | null
+          purpose?: string
+          result_bytes?: number | null
+          result_format?: string | null
+          result_sha256?: string | null
+          scene_id?: string | null
+          seconds?: number
+          seed?: number
+          status?: string
+          submitted_at?: string | null
+          updated_at?: string
+          user_id?: string
+          video_start?: number
+        }
+        Relationships: []
+      }
       ugc_requests: {
         Row: {
           created_at: string
@@ -866,6 +954,10 @@ export type Database = {
         Args: { _ad_id: string; _token: string; _user_id: string }
         Returns: boolean
       }
+      claim_ugc_render: {
+        Args: { _id: string; _max: number; _user_id: string }
+        Returns: string
+      }
       cleanup_old_rate_limits: {
         Args: Record<PropertyKey, never>
         Returns: undefined
@@ -885,10 +977,6 @@ export type Database = {
           _role: Database["public"]["Enums"]["app_role"]
           _user_id: string
         }
-        Returns: boolean
-      }
-      is_render_lab_owner: {
-        Args: Record<PropertyKey, never>
         Returns: boolean
       }
       queue_storyboard_scene: {

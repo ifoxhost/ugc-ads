@@ -5,6 +5,9 @@ import { storyboardStartFrame } from "./storyboard-rules.ts";
 import { SOGNI_OUTPUT_WITHHELD } from "./sogni-result-rules.ts";
 import { referenceVideoDurationValid, type H3SceneSettings } from "./h3-scene-rules.ts";
 import { withFilmWorkerLease } from "./film-worker-lease.ts";
+import { NOT_READY_MESSAGE } from "./render-runpod.ts";
+import { renderGate, type MediaSource } from "./runpod-jobs.ts";
+import { chooseReferences, driveRunpodScene, sceneSupportError, urlSources, type PartState } from "./runpod-flows.ts";
 
 interface FilmSceneState extends H3SceneSettings {
   text?: string;
@@ -25,6 +28,30 @@ interface FilmSceneState extends H3SceneSettings {
   imageAdId?: string | null;
   versions?: string[];
   pendingImageAdId?: string | null;
+  /** Which provider accepted this scene's current render; jobs always finish on the provider that started them. */
+  provider?: "sogni" | "runpod";
+  /** Ordered 1–5 second parts of a Runpod scene, each with its own request id. */
+  parts?: PartState[] | null;
+  /** The scene's plan credit has been taken for the render in progress. */
+  creditUsed?: boolean;
+}
+
+/** What the first part of a Runpod scene starts from: the exact opening frame, or 1–3 owned reference photos. */
+async function runpodSceneFirst(sb: SupabaseClient, userId: string, film: Record<string, any>, draft: { productImages?: string[]; characterId?: string; characterSnapshot?: { imagePaths?: string[] } }, state: FilmSceneState, startImageUrl: string | null): Promise<{ operation: "image_video" | "reference_video" | "text_video"; images: MediaSource[] }> {
+  let characterPaths = draft.characterSnapshot?.imagePaths || [];
+  if (film.storyboard && draft.characterId) {
+    const { data: character } = await sb.from("ugc_characters").select("image_paths").eq("id", draft.characterId).eq("user_id", userId).maybeSingle();
+    if (!character) throw new Error("The storyboard character is unavailable. Choose a saved character before rendering.");
+    characterPaths = character.image_paths;
+  }
+  if (film.storyboard) {
+    if (!startImageUrl) throw new Error("Generate or replace this scene's opening image first.");
+    const start = urlSources([startImageUrl], userId);
+    if (state.videoMode !== "references") return { operation: "image_video", images: start };
+    return { operation: "reference_video", images: [...start, ...chooseReferences(draft.productImages || [], characterPaths, userId).used].slice(0, 3) };
+  }
+  const references = chooseReferences(draft.productImages || [], characterPaths, userId).used;
+  return { operation: references.length ? "reference_video" : "text_video", images: references };
 }
 
 function sceneState(scene: { prompt: unknown }): FilmSceneState {
@@ -126,10 +153,22 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
     return { adId, status: "failed", error: state?.error || film.error || copy.error, scenes: publicScenes(scenes) };
   }
   if (active) {
-    const state = sceneState(active);
-    const result = await checkPrismClip(String(state.workflowId));
+    let state = sceneState(active);
+    const onRunpod = state.provider === "runpod";
+    let result: { state: "running"; status: string } | { state: "failed"; error: string; code?: string; paused?: boolean } | { state: "done"; videoUrl?: string; bytes?: Uint8Array };
+    if (onRunpod) {
+      const draft = (copy.draft || {}) as { aspectRatio?: string; productImages?: string[]; characterId?: string; characterSnapshot?: { imagePaths?: string[] } };
+      const base = state;
+      const drive = await driveRunpodScene(sb, renderGate(), {
+        userId, adId, sceneId: active.id, direction: String(state.text || state.prompt || ""), aspect: String(draft.aspectRatio || ad.aspect_ratio || "16:9"), duration: Number(state.duration || PRISM_CLIP_SECONDS), parts: state.parts,
+        first: await runpodSceneFirst(sb, userId, film, draft, state, state.startImageUrl || null),
+        save: async parts => { const { error } = await sb.from("video_scenes").update({ prompt: { ...base, parts } }).eq("id", active.id); if (error) throw new Error("Could not save scene progress. Nothing new was sent."); },
+      });
+      state = { ...state, parts: drive.parts };
+      result = drive.state === "done" ? { state: "done", bytes: drive.bytes } : drive;
+    } else result = await checkPrismClip(String(state.workflowId));
     if (result.state === "running") {
-      const stage = `Rendering Prism scene ${active.index + 1} of ${total} · ${result.status}`;
+      const stage = `Rendering ${onRunpod ? "" : "Prism "}scene ${active.index + 1} of ${total} · ${result.status}`;
       await saveAd(sb, adId, { ...copy, pipelineStage: stage }, { video_progress: Math.round(scenes.filter(scene => sceneState(scene).status === "done").length / total * 90) });
       return { adId, status: "processing", stage, scenes: publicScenes(scenes) };
     }
@@ -142,7 +181,7 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
     }
     let bytes: Uint8Array;
     try {
-      bytes = await downloadVideo(result.videoUrl, `Prism scene ${active.index + 1}`, 3, 2000, renewSogniResultUrl);
+      bytes = result.bytes || await downloadVideo(String(result.videoUrl), `Prism scene ${active.index + 1}`, 3, 2000, renewSogniResultUrl);
     } catch (downloadError) {
       const message = downloadError instanceof Error ? downloadError.message : `Prism scene ${active.index + 1} could not be downloaded.`;
       const renewalUnavailable = message.includes("download address could not be renewed");
@@ -154,13 +193,13 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
     }
     const path = `${userId}/film-${adId}-scene-${active.index + 1}${film.storyboard ? `-attempt-${Number(state.attempt || 0)}` : ""}.mp4`;
     const { error: uploadError } = await sb.storage.from("ugc-generated").upload(path, bytes, { contentType: "video/mp4", upsert: true });
-    if (uploadError) throw new Error(`Prism scene ${active.index + 1} could not be saved. Resume to retry.`);
+    if (uploadError) throw new Error(`${onRunpod ? "Scene" : "Prism scene"} ${active.index + 1} could not be saved. Resume to retry.`);
     const storedUrl = sb.storage.from("ugc-generated").getPublicUrl(path).data.publicUrl;
-    const doneState = { ...state, status: "done", videoUrl: storedUrl, error: null };
+    const doneState = { ...state, status: "done", videoUrl: storedUrl, error: null, creditUsed: false };
     const { error: sceneSaveError } = await sb.from("video_scenes").update({ prompt: doneState, error_message: null }).eq("id", active.id);
-    if (sceneSaveError) throw new Error("A completed Prism scene could not be recorded. Resume before starting another clip.");
+    if (sceneSaveError) throw new Error("A completed scene could not be recorded. Resume before starting another clip.");
     const refreshed = scenes.map(scene => scene.id === active.id ? { ...scene, prompt: doneState } : scene);
-    const stage = `Prism scene ${active.index + 1} of ${total} is ready`;
+    const stage = `${onRunpod ? "Scene" : "Prism scene"} ${active.index + 1} of ${total} is ready`;
     await saveAd(sb, adId, { ...copy, pipelineStage: stage }, { video_progress: Math.round(refreshed.filter(scene => sceneState(scene).status === "done").length / total * 90) });
     return advanceFilm(sb, userId, adId, true);
   }
@@ -168,6 +207,10 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
   const next = scenes.find(scene => sceneState(scene).status === "pending" && (!film.storyboard || scene.index === film.selectedScene));
   if (next) {
     const state = sceneState(next);
+    // New renders follow the switch; once it is on there is no fallback to another provider.
+    const gate = renderGate();
+    const useRunpod = gate.provider === "runpod";
+    if (gate.provider === "runpod" && !gate.ready) throw Object.assign(new Error(NOT_READY_MESSAGE), { statusCode: 503 });
     const { data: admin } = await sb.rpc("has_role", { _user_id: userId, _role: "admin" });
     if (!admin) {
       const { data: subscription } = await sb.from("subscriptions").select("credits,credits_used,renew_date,status").eq("user_id", userId).eq("status", "active").maybeSingle();
@@ -194,7 +237,20 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
     const previous = scenes.find(scene => scene.index === next.index - 1);
     const startImageUrl = film.storyboard ? storyboardStartFrame({ ...state, index: next.index }, previous ? { ...sceneState(previous), index: previous.index } : undefined) : null;
     if (film.storyboard && state.videoMode === "references" && state.referenceVideoUrl && (!state.referenceVideoPath?.startsWith(`${userId}/`) || !referenceVideoDurationValid(Number(state.referenceVideoDuration)))) throw new Error("Save a verified MP4 reference shorter than 15 seconds before rendering.");
-    const job = film.storyboard && startImageUrl ? await submitStoryboardClip({ adId, sceneIndex: next.index, attempt: Number(state.attempt || 0), prompt: String(state.text || ""), startImageUrl, imageUrls:referenceImages, videoEngine:state.videoEngine, videoMode:state.videoMode, wan3Resolution:state.wan3Resolution, loras:state.loras, referenceVideoUrl:state.referenceVideoUrl, aspectRatio: String(draft.aspectRatio || "16:9"), duration: Number(state.duration || 15) }) : await submitPrismClip({
+    let runpodParts: PartState[] | null = null;
+    if (gate.provider === "runpod" && gate.ready) {
+      const duration = Number(state.duration || PRISM_CLIP_SECONDS), aspect = String(draft.aspectRatio || ad.aspect_ratio || "16:9");
+      const unsupported = sceneSupportError({ aspect, duration, referenceVideoUrl: film.storyboard && state.videoMode === "references" ? state.referenceVideoUrl : null });
+      if (unsupported) throw Object.assign(new Error(unsupported), { statusCode: 400 });
+      const drive = await driveRunpodScene(sb, gate, {
+        userId, adId, sceneId: next.id, direction: String(state.text || state.prompt || ""), aspect, duration, parts: state.parts,
+        first: await runpodSceneFirst(sb, userId, film, draft, state, startImageUrl),
+        save: async parts => { const { error } = await sb.from("video_scenes").update({ prompt: { ...state, parts } }).eq("id", next.id); if (error) throw new Error("Could not save scene progress. Nothing was sent."); },
+      });
+      if (drive.state === "failed") throw Object.assign(new Error(`${drive.error} No new plan credit was charged.`), { statusCode: 502 });
+      runpodParts = drive.parts;
+    }
+    const job = runpodParts ? { workflowId: `runpod:${runpodParts[0].id}` } : film.storyboard && startImageUrl ? await submitStoryboardClip({ adId, sceneIndex: next.index, attempt: Number(state.attempt || 0), prompt: String(state.text || ""), startImageUrl, imageUrls:referenceImages, videoEngine:state.videoEngine, videoMode:state.videoMode, wan3Resolution:state.wan3Resolution, loras:state.loras, referenceVideoUrl:state.referenceVideoUrl, aspectRatio: String(draft.aspectRatio || "16:9"), duration: Number(state.duration || 15) }) : await submitPrismClip({
       adId,
       sceneIndex: next.index,
       prompt: String(state.text || state.prompt || ""),
@@ -203,21 +259,23 @@ export async function advanceFilm(sb: SupabaseClient, userId: string, adId: stri
       aspectRatio: String(draft.aspectRatio || ad.aspect_ratio || "16:9"),
       attempt: Math.max(0, Math.floor(Number(state.attempt || 0))),
     });
-    const renderingState = { ...state, ...(film.storyboard ? { startImageUrl, endFrameUrl: null, sourceVideoUrl: state.referenceMode !== "custom" && previous ? sceneState(previous).videoUrl : null } : {}), status: "rendering", workflowId: job.workflowId, error: null, attempt: Math.max(0, Math.floor(Number(state.attempt || 0))) };
+    const renderingState = { ...state, ...(film.storyboard ? { startImageUrl, endFrameUrl: null, sourceVideoUrl: state.referenceMode !== "custom" && previous ? sceneState(previous).videoUrl : null } : {}), status: "rendering", workflowId: job.workflowId, error: null, attempt: Math.max(0, Math.floor(Number(state.attempt || 0))), ...(runpodParts ? { provider: "runpod" as const, parts: runpodParts, creditUsed: true } : { provider: "sogni" as const, parts: null }) };
     const { error: renderingSaveError } = await sb.from("video_scenes").update({ prompt: renderingState, error_message: null }).eq("id", next.id);
-    if (renderingSaveError) throw new Error("The Prism job was accepted but could not be recorded. Resume uses the same idempotent job before charging again.");
-    if (!admin) {
+    if (renderingSaveError) throw new Error("The render was accepted but could not be recorded. Resume uses the same saved request before charging again.");
+    // One plan credit per scene: a Runpod scene resumed part-way does not pay again.
+    const alreadyPaid = useRunpod && state.creditUsed === true;
+    if (!admin && !alreadyPaid) {
       const { data: charged, error: creditError } = await sb.rpc("consume_credit", { _user_id: userId, _amount: 1 });
       if (creditError || charged !== true) {
-        await cancelPrismClip(job.workflowId);
-        const error = "No plan credits remain. The new Prism clip was cancelled and completed scenes are preserved.";
-        const failedState = { ...renderingState, status: "failed", error, attempt: Math.max(0, Math.floor(Number(renderingState.attempt || 0))) + 1 };
+        if (!useRunpod) await cancelPrismClip(job.workflowId);
+        const error = useRunpod ? "No plan credits remain. Completed scenes are preserved; add credits, then resume." : "No plan credits remain. The new Prism clip was cancelled and completed scenes are preserved.";
+        const failedState = { ...renderingState, status: "failed", creditUsed: false, error, attempt: Math.max(0, Math.floor(Number(renderingState.attempt || 0))) + 1 };
         await sb.from("video_scenes").update({ prompt: failedState, error_message: error }).eq("id", next.id);
         await saveAd(sb, adId, { ...copy, film: { ...film, ...(film.storyboard ? { selectedScene: null } : {}), state: "failed", error }, pipelineStage: "failed", error }, { status: "failed" });
         return { adId, status: "failed", error, scenes: publicScenes(scenes.map(scene => scene.id === next.id ? { ...scene, prompt: failedState } : scene)) };
       }
     }
-    const stage = `Prism accepted scene ${next.index + 1} of ${total} · ${admin ? "Admin credit bypass" : "1 plan credit used"}`;
+    const stage = `${useRunpod ? "Render worker" : "Prism"} accepted scene ${next.index + 1} of ${total} · ${admin ? "Admin credit bypass" : alreadyPaid ? "no new plan credit" : "1 plan credit used"}`;
     await saveAd(sb, adId, { ...copy, film: { ...film, state: "rendering" }, pipelineStage: stage }, { status: "processing" });
     const refreshed = scenes.map(scene => scene.id === next.id ? { ...scene, prompt: renderingState } : scene);
     return { adId, status: "processing", stage, scenes: publicScenes(refreshed) };

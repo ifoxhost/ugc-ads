@@ -1,3 +1,4 @@
+import { retiredWhenRunpod } from "../_shared/legacy-generation-gate.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -47,6 +48,8 @@ function extractVideoUrl(response: any): string | null {
 
 serve(async (req) => {
   // Handle CORS preflight
+  const retired = req.method === "OPTIONS" ? null : retiredWhenRunpod(corsHeaders);
+  if (retired) return retired;
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }

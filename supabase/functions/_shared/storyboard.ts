@@ -5,6 +5,7 @@ import { storyboardFramePath, storyboardStartFrame } from "./storyboard-rules.ts
 import { mp4MovieDuration, validateH3Loras } from "./h3-scene-rules.ts";
 import { loadH3Loras } from "./sogni-prism.ts";
 import { withFilmWorkerLease } from "./film-worker-lease.ts";
+import { renderGate } from "./runpod-jobs.ts";
 
 const Input = z.object({ action: z.enum(["storyboard-status", "storyboard-save", "storyboard-render", "storyboard-frame", "storyboard-batch", "storyboard-stop"]), regenerate: z.boolean().optional(), adId: z.string().uuid(), index: z.number().int().min(0).max(39).optional(), prompt: z.string().trim().min(1).max(7000).optional(), referenceMode: z.enum(["previous", "custom"]).optional(), imageAdId: z.string().uuid().optional(), path: z.string().max(300).optional(), videoUrl: z.string().url().optional(), videoMode: z.enum(["first-frame", "references"]).optional(), videoEngine: z.enum(["h3", "wan3"]).optional(), wan3Resolution: z.number().int().min(480).max(1080).optional(), loras: z.array(z.object({id:z.string().min(1).max(100),strength:z.number().finite()})).max(8).optional(), referenceVideoPath:z.string().max(300).nullable().optional() });
 export async function handleStoryboard(sb: SupabaseClient, userId: string, body: unknown, leaseHeld = false): Promise<any> {
@@ -65,7 +66,7 @@ async function handleStoryboardUnlocked(sb: SupabaseClient, userId: string, body
   }
   if (input.action === "storyboard-save") {
     const mode = input.videoMode || state.videoMode || "first-frame";
-    if (input.loras?.length) validateH3Loras(input.loras, await loadH3Loras(mode));
+    if (input.loras?.length && renderGate().provider !== "runpod") validateH3Loras(input.loras, await loadH3Loras(mode));
     let videoPatch = {};
     if (input.referenceVideoPath === null) videoPatch = {referenceVideoPath:null,referenceVideoUrl:null,referenceVideoDuration:null};
     else if (input.referenceVideoPath && input.referenceVideoPath !== state.referenceVideoPath) {
@@ -101,7 +102,7 @@ async function handleStoryboardUnlocked(sb: SupabaseClient, userId: string, body
     if (fromWorker) throw new Error(state.error || "This scene is paused. Resume explicitly before continuing the batch.");
     return resumeFilm(sb, userId, ad.id, true);
   }
-  const updated = { ...state, status: "pending", workflowId: null, error: null, endFrameUrl: null, versions: [...(state.versions || []), ...(state.status === "done" && state.videoUrl ? [state.videoUrl] : [])], attempt: Number(state.attempt || 0) + (state.status === "done" ? 1 : 0) };
+  const updated = { ...state, status: "pending", workflowId: null, error: null, endFrameUrl: null, versions: [...(state.versions || []), ...(state.status === "done" && state.videoUrl ? [state.videoUrl] : [])], attempt: Number(state.attempt || 0) + (state.status === "done" ? 1 : 0), ...(state.status === "done" ? { parts: null, creditUsed: false } : {}) };
   const queuedCopy = { ...copy, error: null, film: { ...copy.film, backgroundEnabled: true, ...(fromWorker && copy.film.videoBatch ? { videoBatch: { ...copy.film.videoBatch, nextIndex: scene.index + 1 } } : {}), selectedScene: scene.index, state: "queued", error: null } };
   const { data: claimed, error: claimError } = await sb.rpc("queue_storyboard_scene", { _ad_id: ad.id, _user_id: userId, _scene_id: scene.id, _copy: queuedCopy, _prompt: updated });
   if (claimError || !claimed) throw new Error("Could not queue the scene. Another request may be in progress; refresh its saved status.");

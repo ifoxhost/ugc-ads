@@ -16,7 +16,12 @@ import { createResponsesCall } from "../_shared/ugc-responses.ts";
 import { generateFluxImage, synthesizeVoice, submitTalkingVideo, checkTalkingVideo, falKey } from "../_shared/fal-ugc.ts";
 import { validateCharacterPaths, characterDirection } from "../_shared/ugc-characters.ts";
 import { buildMotionEdit, checkMotionRender, MOTION_CREDIT_COST, motionCaptions, motionShotDirections, submitMotionRender, validateMotionScript } from "../_shared/motion-ad.ts";
-import { createFilmPlanShell, filmCreditCost, PRISM_MODEL_ID } from "../_shared/long-film.ts";
+import { createFilmPlanShell, filmCreditCost, PRISM_MODEL_ID, RUNPOD_FILM_MODEL, isFilmModel } from "../_shared/long-film.ts";
+import { NOT_READY_MESSAGE } from "../_shared/render-runpod.ts";
+import { MAX_REFERENCES, PART_SECONDS, RENDER_ASPECTS, aspectError } from "../_shared/render-rules.ts";
+import { RenderError, renderGate } from "../_shared/runpod-jobs.ts";
+import { advanceRunpodAd, runpodAdKind, startRunpodImage, startRunpodMotion, startRunpodTalk } from "../_shared/runpod-flows.ts";
+import { CLOUD_MISSING, cloudEnv } from "../_shared/cloudinary-video.ts";
 import { sogniConfigured, loadH3Loras, sogniSparkBalances } from "../_shared/sogni-prism.ts";
 import { WAN3_RESOLUTIONS, WAN3_SCENE_MODEL, WAN3_SPARK_PER_SECOND } from "../_shared/wan3-scene-rules.ts";
 import { advanceFilm, filmStartValidation, initializeFilm, resumeFilm } from "../_shared/film-runner.ts";
@@ -45,6 +50,9 @@ Deno.serve(async req=>{
   const ownerEmail=(Deno.env.get("OWNER_LOGIN_EMAIL")||"").trim().toLowerCase();
   if(!ownerEmail||user.email?.trim().toLowerCase()!==ownerEmail) return json({error:"This studio is private to the account owner."},403);
   const body=await req.json();
+  // New image and video jobs go to the private render worker only when its switch is on; otherwise nothing changes.
+  const gate=renderGate(); const runpod=gate.provider==="runpod"; const notReady=gate.provider==="runpod"&&!gate.ready;
+  if (body?.action === "provider-info") return json({provider:gate.provider,ready:!notReady,setup:gate.provider==="runpod"&&!gate.ready?gate.reason:null,storageHost:new URL(Deno.env.get("SUPABASE_URL")||"https://invalid").host,maxReferences:MAX_REFERENCES,aspects:RENDER_ASPECTS,partSeconds:PART_SECONDS,joining:Boolean(cloudEnv())});
   if (body?.action === "h3-loras") {
    const mode=z.enum(["first-frame","references"]).safeParse(body.mode);
    if(!mode.success) return json({error:"Choose a valid H3 scene mode."},400);
@@ -109,16 +117,18 @@ Deno.serve(async req=>{
   if(body?.action==="ref-image"){
    const RefInput=z.object({prompt:z.string().trim().min(1).max(4000),references:z.array(z.string().url().refine(v=>v.startsWith("https://"))).min(1).max(6),count:z.number().int().min(1).max(4),aspectRatio:z.enum(["1:1","4:5","9:16","16:9"]),style:z.enum(["cinematic","lifestyle","studio","editorial"]).default(IMAGE_STUDIO_DEFAULTS.style),quality:z.enum(["full","draft"]).default(IMAGE_STUDIO_DEFAULTS.quality),model:z.enum(["seedream","flux-3-klein","krea-identity-edit","qwen-image-edit"]).default("seedream"),consent:z.literal(true)});
    const p=RefInput.safeParse(body);if(!p.success)return json({error:"Add at least one reference, a prompt, up to 4 results and confirm likeness permission.",details:p.error.flatten()},400);
-   const modelError=imageModelValidation(p.data.model,p.data.references);if(modelError)return json({error:modelError},400);const studioModel=IMAGE_STUDIO_MODELS[p.data.model];
-   if(!sogniConfigured())return json({error:"The image model needs the connected Sogni account. No credit was charged."},503);
+   const modelError=runpod?(aspectError(p.data.aspectRatio)||(p.data.references.length>MAX_REFERENCES?`Use up to ${MAX_REFERENCES} reference images. Remove some, then generate; nothing was started or charged.`:null)):imageModelValidation(p.data.model,p.data.references);if(modelError)return json({error:modelError},400);const studioModel=runpod?{id:RUNPOD_FILM_MODEL,label:"Image"}:IMAGE_STUDIO_MODELS[p.data.model];
+   if(notReady)return json({error:NOT_READY_MESSAGE,code:"RENDER_NOT_READY"},503);
+   if(!runpod&&!sogniConfigured())return json({error:"The image model needs the connected Sogni account. No credit was charged."},503);
    const {data:admin}=await sb.rpc("has_role",{_user_id:user.id,_role:"admin"});
    const {data:sub}=await sb.from("subscriptions").select("credits,credits_used,renew_date").eq("user_id",user.id).eq("status","active").maybeSingle();
    if(!admin&&(!sub||new Date(sub.renew_date)<=new Date()||sub.credits-sub.credits_used<p.data.count))return json({error:`An active plan with ${p.data.count} available credit${p.data.count>1?"s":""} is required.`,code:"NO_SUBSCRIPTION"},402);
    const prompt=enforceVisualQuality(styledPrompt(p.data.prompt,p.data.style));const jobs:string[]=[];
    for(let i=0;i<p.data.count;i++){
-    const {data:ad,error}=await sb.from("generated_ads").insert({user_id:user.id,email:user.email||"",product_image_url:p.data.references[0],style_template:"ugc-image",aspect_ratio:p.data.aspectRatio,status:"processing",ad_copy:{productName:"Reference image",referenceImageStudio:true,prompt:p.data.prompt,imageStyle:p.data.style,imageQuality:p.data.quality,references:p.data.references,variation:i+1,imageEngine:"seedream",imageModel:studioModel.id,imageModelLabel:studioModel.label,pipelineStage:"generating image"},prompt_used:p.data.prompt}).select("id,ad_copy").single();
+    const {data:ad,error}=await sb.from("generated_ads").insert({user_id:user.id,email:user.email||"",product_image_url:p.data.references[0],style_template:"ugc-image",aspect_ratio:p.data.aspectRatio,status:"processing",ad_copy:{productName:"Reference image",referenceImageStudio:true,prompt:p.data.prompt,imageStyle:p.data.style,imageQuality:p.data.quality,references:p.data.references,variation:i+1,imageEngine:runpod?"runpod":"seedream",imageModel:studioModel.id,imageModelLabel:studioModel.label,pipelineStage:"generating image"},prompt_used:p.data.prompt}).select("id,ad_copy").single();
     if(error||!ad)return json({error:"Could not start the image job.",adIds:jobs},500);
-    try{const job=await submitSeedreamImage(ad.id,`${prompt}\nVariation ${i+1} of ${p.data.count}: keep the same subjects, vary pose, framing or moment naturally.`,p.data.references,p.data.aspectRatio,true,qualityScale(p.data.quality),studioModel.id);
+    try{if(runpod){await startRunpodImage(sb,gate,{userId:user.id,adId:ad.id,direction:`${styledPrompt(p.data.prompt,p.data.style)}${p.data.count>1?` Variation ${i+1} of ${p.data.count}: keep the same subjects, vary pose, framing or moment naturally.`:""}`,aspect:p.data.aspectRatio,product:p.data.references,characterPaths:[],consent:p.data.consent});jobs.push(ad.id);continue;}
+     const job=await submitSeedreamImage(ad.id,`${prompt}\nVariation ${i+1} of ${p.data.count}: keep the same subjects, vary pose, framing or moment naturally.`,p.data.references,p.data.aspectRatio,true,qualityScale(p.data.quality),studioModel.id);
      await sb.from("generated_ads").update({ad_copy:{...ad.ad_copy,seedream:{workflowId:job.workflowId,state:"queued"},pipelineStage:`${studioModel.label} image queued`}}).eq("id",ad.id);jobs.push(ad.id);}
     catch(e){const message=e instanceof Error?e.message:"Image could not start.";await sb.from("generated_ads").update({status:"failed",ad_copy:{...ad.ad_copy,error:message,pipelineStage:"failed"}}).eq("id",ad.id);return json({error:message,adIds:jobs},jobs.length?200:502);}
    }
@@ -127,6 +137,8 @@ Deno.serve(async req=>{
   if(body?.action==="image-status"){
    const id=z.string().uuid().safeParse(body.adId);if(!id.success)return json({error:"Missing image job."},400);
    const {data:admin}=await sb.rpc("has_role",{_user_id:user.id,_role:"admin"});
+   const {data:saved}=await sb.from("generated_ads").select("ad_copy").eq("id",id.data).eq("user_id",user.id).maybeSingle();
+   if(saved?.ad_copy?.render?.provider==="runpod")return json(await advanceRunpodAd(sb,gate,user.id,id.data,Boolean(admin)));
    return json(await finishSeedreamJob(sb,user.id,id.data,Boolean(admin)));
   }
   if(body?.action==="film-resume"){
@@ -138,7 +150,8 @@ Deno.serve(async req=>{
    const {data:row}=await sb.from("generated_ads").select("id,user_id,status,ad_copy,generated_video_url").eq("id",id.data).maybeSingle();
    if(!row||row.user_id!==user.id) return json({error:"Ad not found."},404);
    const copy=(row.ad_copy||{}) as Record<string,any>;
-   if(copy.film?.model===PRISM_MODEL_ID){
+   if(runpodAdKind(copy)){const {data:admin}=await sb.rpc("has_role",{_user_id:user.id,_role:"admin"});return json(await advanceRunpodAd(sb,gate,user.id,row.id,Boolean(admin)));}
+   if(isFilmModel(copy.film?.model)){
     if(row.status!=="processing" && !(row.status==="failed" && /Sogni paused this scene/.test(String(copy.error||copy.film.error||"")))) return json({adId:row.id,status:row.status,videoUrl:row.generated_video_url,error:copy.error||null});
     try { return json(await advanceFilm(sb,user.id,row.id)); } catch(error){ if((error as {statusCode?:number}).statusCode===409)return json({adId:row.id,status:"processing",stage:"Updating saved film progress"}); const message=error instanceof Error?error.message:"Film progress could not be updated."; return json({adId:row.id,status:"processing",error:message,stage:"Saved film progress will be checked again"}); }
    }
@@ -167,14 +180,18 @@ Deno.serve(async req=>{
   else if(!draft.productName||!draft.benefit||!draft.productImages.length)return json({error:"Add a product name, benefit and reference photo."},400);
   if(cinema&&["film-plan","film","video"].includes(action)&&!draft.cinema?.screenplay.trim())return json({error:"Write or draft the screenplay or dialogue before generating."},400);
   if(action==="film"&&!draft.productImages.length&&!draft.characterId)return json({error:"Add or generate a reference image, or choose a saved character before rendering Prism scenes."},400);
-  if((action==="image"||action==="reference-image")&&draft.imageEngine==="seedream"&&!draft.seedreamConsent)return json({error:"Confirm the 18+ and likeness-permission option before using Seedream."},400);
+  const media=["image","reference-image","video","motion","film"].includes(action);
+  if(media&&notReady)return json({error:NOT_READY_MESSAGE,code:"RENDER_NOT_READY"},503);
+  if(runpod&&(media||action==="storyboard-create")){const unsupported=aspectError(draft.aspectRatio);if(unsupported)return json({error:unsupported},400);}
+  if(runpod&&action==="film"&&!cloudEnv())return json({error:CLOUD_MISSING,code:"JOIN_UNAVAILABLE"},503);
+  if((action==="image"||action==="reference-image")&&(runpod?(draft.productImages.length>0||Boolean(draft.characterId)):draft.imageEngine==="seedream")&&!draft.seedreamConsent)return json({error:runpod?"Confirm you are 18 or older and have permission to use the people shown in these references.":"Confirm the 18+ and likeness-permission option before using Seedream."},400);
   const {data:admin}=await sb.rpc("has_role",{_user_id:user.id,_role:"admin"});
   const {data:subscription}=await sb.from("subscriptions").select("credits,credits_used,renew_date,status").eq("user_id",user.id).eq("status","active").maybeSingle();
   if(!admin && (!subscription || new Date(subscription.renew_date)<=new Date() || subscription.credits<=subscription.credits_used)) return json({error:"An active plan with available credits is required.",code:"NO_SUBSCRIPTION"},402);
-  if((action==="video"||action==="motion")&&!falKey()) return json({error:action==="motion"?"Product Motion needs FLUX and is not configured yet. Your draft is preserved; no credit was charged.":"Video generation is not configured yet. Your draft is preserved; no credit was charged.",code:"UGC_VIDEO_UNAVAILABLE"},503);
-  if(action==="film"&&!sogniConfigured()) return json({error:"MiniMax H3 Prism needs the connected Sogni account. No plan credit was charged.",code:"PRISM_UNAVAILABLE"},503);
+  if((action==="video"||action==="motion"&&(!runpod||draft.motionVoiceover))&&!falKey()) return json({error:runpod?"The voiceover service is not configured yet. Your draft is preserved; no credit was charged.":action==="motion"?"Product Motion needs FLUX and is not configured yet. Your draft is preserved; no credit was charged.":"Video generation is not configured yet. Your draft is preserved; no credit was charged.",code:"UGC_VIDEO_UNAVAILABLE"},503);
+  if(action==="film"&&!runpod&&!sogniConfigured()) return json({error:"MiniMax H3 Prism needs the connected Sogni account. No plan credit was charged.",code:"PRISM_UNAVAILABLE"},503);
   const motionKey=Deno.env.get("SHOTSTACK_API_KEY"); if(action==="motion"&&!motionKey) return json({error:"Product Motion rendering is not configured yet. Your draft is preserved; no credit was charged.",code:"MOTION_RENDER_UNAVAILABLE"},503);
-  const key=Deno.env.get("LOVABLE_API_KEY"); if(!["motion","film"].includes(action)&&!key) return json({error:"AI generation is not configured."},503);
+  const key=Deno.env.get("LOVABLE_API_KEY"); if(!(runpod?media:["motion","film"].includes(action))&&!key) return json({error:"AI generation is not configured."},503);
   let storyRefs={characterName:undefined as string|undefined,referenceCount:draft.productImages.length};
   if(cinema&&draft.characterId&&["scripts","film-plan"].includes(action)){const {data:c}=await sb.from("ugc_characters").select("name,image_paths").eq("id",draft.characterId).eq("user_id",user.id).maybeSingle(); if(c){storyRefs={characterName:c.name,referenceCount:draft.productImages.length+(c.image_paths?.length||0)};}}
   if(action==="scripts"&&cinema){
@@ -196,7 +213,7 @@ Deno.serve(async req=>{
    const shell=createFilmPlanShell(draft.filmDuration);
    const brief=cinema?JSON.stringify({story:JSON.parse(storyBrief(draft.cinema!,storyRefs)),aspectRatio:draft.aspectRatio,sceneCount:shell.length}):JSON.stringify({product:draft.productName,audience:draft.audience,benefit:draft.benefit,offer:draft.offer,script,setting:draft.setting,tone:draft.tone,customDirection:draft.customDirection,aspectRatio:draft.aspectRatio,sceneCount:shell.length});
    const scenes=await generateFilmScenePlan(generateSogniPlan,
-    `${cinema?`Create a continuous narrative film scene plan from the synopsis and screenplay, not an advertisement. No sales hooks, offers or CTAs. ${STORY_FIDELITY} Restate the main subject's binding appearance in every scene prompt.`:"Create a continuous cinematic product film scene plan."} ${NATURAL_REALISM} ${NATURAL_MOTION} Each prompt is a standalone 15-second MiniMax H3 Reference-to-Video direction with subject, setting, camera, action, lighting, and natural sound or dialogue. Preserve the exact product and supplied character identity across scenes, vary shots, build a coherent beginning-middle-end arc, and never invent claims, testimonials, discounts, certifications, or transformations. Do not request text overlays or subtitles.`,
+    `${cinema?`Create a continuous narrative film scene plan from the synopsis and screenplay, not an advertisement. No sales hooks, offers or CTAs. ${STORY_FIDELITY} Restate the main subject's binding appearance in every scene prompt.`:"Create a continuous cinematic product film scene plan."} ${NATURAL_REALISM} ${NATURAL_MOTION} Each prompt is a standalone 15-second ${runpod?"scene direction of at most 900 characters":"MiniMax H3 Reference-to-Video direction"} with subject, setting, camera, action, lighting, and natural sound or dialogue. Preserve the exact product and supplied character identity across scenes, vary shots, build a coherent beginning-middle-end arc, and never invent claims, testimonials, discounts, certifications, or transformations. Do not request text overlays or subtitles.`,
     brief, shell.length
    );
    return json({scenes,durationSec:draft.filmDuration,creditCost:filmCreditCost(draft.filmDuration)});
@@ -207,7 +224,7 @@ Deno.serve(async req=>{
   }
   if(action==="motion"){const invalid=validateMotionScript(script); if(invalid) return json({error:invalid},400);}
   if(action==="storyboard-create") {
-   const {data:project,error}=await sb.from("generated_ads").insert({user_id:user.id,email:user.email||"",product_image_url:draft.productImages[0]||"",style_template:"prism-long-film",aspect_ratio:draft.aspectRatio,status:"processing",ad_copy:{draft,productName:draft.productName,pipelineStage:"Storyboard · Review scene images",film:{provider:"sogni",model:PRISM_MODEL_ID,storyboard:true,state:"storyboard_review",selectedScene:null,durationSec:draft.filmDuration,sceneCount:draft.filmScenes.length,creditCost:filmCreditCost(draft.filmDuration),nativeAudio:true}}}).select("id").single();
+   const {data:project,error}=await sb.from("generated_ads").insert({user_id:user.id,email:user.email||"",product_image_url:draft.productImages[0]||"",style_template:"prism-long-film",aspect_ratio:draft.aspectRatio,status:"processing",ad_copy:{draft,productName:draft.productName,pipelineStage:"Storyboard · Review scene images",film:{provider:runpod?"runpod":"sogni",model:runpod?RUNPOD_FILM_MODEL:PRISM_MODEL_ID,storyboard:true,state:"storyboard_review",selectedScene:null,durationSec:draft.filmDuration,sceneCount:draft.filmScenes.length,creditCost:filmCreditCost(draft.filmDuration),nativeAudio:true}}}).select("id").single();
    if(error||!project)throw new Error("Could not save the storyboard.");
    await initializeFilm(sb,user.id,project.id,draft);
    const {data:saved}=await sb.from("generated_ads").select("ad_copy").eq("id",project.id).eq("user_id",user.id).single();
@@ -224,7 +241,7 @@ Deno.serve(async req=>{
    characterUrls=images.flatMap(image=>image.signedUrl?[image.signedUrl]:[]);
    draft.characterSnapshot={id:character.id,name:character.name,imagePaths:character.image_paths};
   }
-  const {data:ad,error:insertError}=await sb.from("generated_ads").insert({user_id:user.id,email:user.email||"",product_image_url:draft.productImages[0]||"",style_template:action==="video"?"ugc-video":action==="motion"?"ugc-motion":action==="film"?"prism-long-film":"ugc-image",aspect_ratio:draft.aspectRatio,status:"processing",ad_copy:{draft:action==="reference-image"?{...draft,mediaType:"image"}:draft,referenceImage:action==="reference-image",productName:draft.productName,framework:draft.framework,headline:script.hook,cta:script.cta,caption:script.caption,pipelineStage:action==="video"?"creating creator shot":action==="motion"?"preparing three FLUX shots":action==="film"?"queuing the first Prism scene":"generating image",...(action==="film"?{film:{provider:"sogni",model:PRISM_MODEL_ID,state:"queued",durationSec:draft.filmDuration,sceneCount:draft.filmScenes.length,creditCost:filmCreditCost(draft.filmDuration),nativeAudio:true}}:{})},prompt_used:action==="film"?`MiniMax H3 Prism long film: ${draft.productName}`:`UGC creative: ${draft.productName}`}).select("id").single();
+  const {data:ad,error:insertError}=await sb.from("generated_ads").insert({user_id:user.id,email:user.email||"",product_image_url:draft.productImages[0]||"",style_template:action==="video"?"ugc-video":action==="motion"?"ugc-motion":action==="film"?"prism-long-film":"ugc-image",aspect_ratio:draft.aspectRatio,status:"processing",ad_copy:{draft:action==="reference-image"?{...draft,mediaType:"image"}:draft,referenceImage:action==="reference-image",productName:draft.productName,framework:draft.framework,headline:script.hook,cta:script.cta,caption:script.caption,pipelineStage:action==="video"?"creating creator shot":action==="motion"?(runpod?"preparing three shots":"preparing three FLUX shots"):action==="film"?(runpod?"queuing the first scene":"queuing the first Prism scene"):"generating image",...(action==="film"?{film:{provider:runpod?"runpod":"sogni",model:runpod?RUNPOD_FILM_MODEL:PRISM_MODEL_ID,state:"queued",durationSec:draft.filmDuration,sceneCount:draft.filmScenes.length,creditCost:filmCreditCost(draft.filmDuration),nativeAudio:true}}:{})},prompt_used:action==="film"?`${runpod?"Long film":"MiniMax H3 Prism long film"}: ${draft.productName}`:`UGC creative: ${draft.productName}`}).select("id").single();
   if(insertError||!ad) throw new Error("Could not save your ad job."); adId=ad.id;
   if(action==="film"){
    await initializeFilm(sb,user.id,ad.id,draft);
@@ -232,8 +249,19 @@ Deno.serve(async req=>{
   }
   const basePrompt=cinema?`Create a natural detailed cinematic reference photograph for ${draft.productName}. Story: ${draft.benefit}. Subject: ${draft.cinema?.subject}. Setting: ${draft.cinema?.location||draft.setting}. Camera: ${draft.cinema?.camera}. Lighting: ${draft.cinema?.lighting}. Direction: ${draft.customDirection}. ${action==="video"?"One adult speaker facing the camera, face centered and clearly visible, mouth closed, chest-up composition.":"One coherent frame, not a collage or storyboard."} Preserve the supplied reference identities and appearance. Aspect ratio ${draft.aspectRatio}. No text overlays.`:action==="video"?`Photorealistic vertical selfie-style UGC frame of one creator facing the camera, mouth closed, face clearly visible and centered, holding the exact product from the reference images near their chest. Product: ${draft.productName}. Creator appearance: ${JSON.stringify(draft.demographics)}. Setting: ${draft.setting}. Tone: ${draft.tone}. Natural lighting, no text overlays, aspect ratio ${draft.aspectRatio}.`:`Create a realistic product-focused UGC advertising photo. Preserve the exact product, packaging, color and brand from these reference images. Product: ${draft.productName}. Known benefit: ${draft.benefit}. Style: ${draft.imageStyle}. Framework: ${draft.framework}. Setting: ${draft.setting}. Creator appearance: ${JSON.stringify(draft.demographics)}. Tone: ${draft.tone}. Direction: ${draft.customDirection}. Aspect ratio ${draft.aspectRatio}. No invented testimonials, text overlays or medical transformations.`;
   const sceneDirection=draft.storyboardScene!==undefined?draft.filmScenes[draft.storyboardScene]?.prompt:undefined;
-  const prompt=enforceVisualQuality(sceneDirection?`Create a single cinematic opening-frame photograph for this scene: ${sceneDirection}. Cast: ${draft.cinema?.subject||"Use supplied references"}. Match the supplied character references exactly: face, hair, clothing and proportions. Preserve pose, lighting and background from the previous scene reference unless the scene direction requires a change. ${draft.customDirection}. Aspect ratio ${draft.aspectRatio}. No collage, text or overlays.`:basePrompt);
+  const direction=sceneDirection?`Create a single cinematic opening-frame photograph for this scene: ${sceneDirection}. Cast: ${draft.cinema?.subject||"Use supplied references"}. Match the supplied character references exactly: face, hair, clothing and proportions. Preserve pose, lighting and background from the previous scene reference unless the scene direction requires a change. ${draft.customDirection}. Aspect ratio ${draft.aspectRatio}. No collage, text or overlays.`:basePrompt;
+  const prompt=enforceVisualQuality(direction);
   const identity=draft.characterSnapshot?characterDirection(draft.characterSnapshot.name,draft.productImages.length,characterUrls.length):"";
+  if(gate.provider==="runpod"&&gate.ready){
+   // Every new image, Product Motion still and talking video goes to the render worker; nothing here falls back to another provider.
+   const target={userId:user.id,adId:ad.id,aspect:draft.aspectRatio,product:draft.productImages,characterPaths:draft.characterSnapshot?.imagePaths||[]};
+   const baseCopy={draft,productName:draft.productName,framework:draft.framework,headline:script.hook,cta:script.cta,caption:script.caption};
+   const fullDirection=[direction,identity].filter(Boolean).join(" ");
+   if(action==="motion"){await startRunpodMotion(sb,gate,{...target,baseCopy,direction:fullDirection,shots:motionShotDirections(script),durationSec:draft.motionDuration,captions:motionCaptions(script,draft.offer)});return json({adId,status:"processing"});}
+   if(action==="video"){await startRunpodTalk(sb,gate,{...target,baseCopy,direction:fullDirection});return json({adId,status:"processing"});}
+   const started=await startRunpodImage(sb,gate,{...target,direction:fullDirection,consent:draft.seedreamConsent});
+   return json({adId,status:"processing",imageJob:true,referencesDropped:started.referencesDropped,promptTrimmed:started.promptTrimmed});
+  }
   if(action==="motion"){
    if(!motionKey) throw new Error("Product Motion rendering is not configured.");
    const sourceImages:string[]=[]; const captions=motionCaptions(script,draft.offer); const directions=motionShotDirections(script);
@@ -293,5 +321,5 @@ Deno.serve(async req=>{
   const {error:saveError}=await sb.from("generated_ads").update({generated_image_url:url.publicUrl,status:"completed",completed_at:new Date().toISOString(),ad_copy:{draft:action==="reference-image"?{...draft,mediaType:"image"}:draft,referenceImage:action==="reference-image",productName:draft.productName,framework:draft.framework,headline:script.hook,cta:script.cta,caption:script.caption,imageEngine:engine,imageModel:engine==="flux"?"fal-ai/flux-pro/kontext/max/multi":"google/gemini-3.1-flash-image",pipelineStage:"done"}}).eq("id",adId); if(saveError) throw new Error("Could not save the completed ad.");
   await sb.from("notifications").insert({user_id:user.id,type:"ad_completed",title:"Your UGC image ad is ready",body:draft.productName,url:`/library?ad=${adId}`});
   return json({adId,generatedImageUrl:url.publicUrl});
- }catch(e){const message=e instanceof Error?e.message:"Generation could not complete."; console.error("ugc-studio failure",{adId,errorType:e instanceof Error?e.name:"unknown",...(e instanceof StructuredOutputError?{code:e.code}:{})}); if(adId){const {data:latest}=await sb.from("generated_ads").select("ad_copy").eq("id",adId).maybeSingle(); await sb.from("generated_ads").update({status:"failed",ad_copy:{...((latest?.ad_copy||{}) as Record<string,unknown>),error:message,pipelineStage:"failed"}}).eq("id",adId);} const status=typeof e==="object"&&e&&"statusCode"in e?Number(e.statusCode):500; return json({error:message,adId,...(e instanceof StructuredOutputError?{code:e.code}:{})},[400,401,402,403,404,409,422,429,502].includes(status)?status:500);}
+ }catch(e){const message=e instanceof Error?e.message:"Generation could not complete."; console.error("ugc-studio failure",{adId,errorType:e instanceof Error?e.name:"unknown",...(e instanceof StructuredOutputError?{code:e.code}:{})}); if(adId){const {data:latest}=await sb.from("generated_ads").select("ad_copy").eq("id",adId).maybeSingle(); await sb.from("generated_ads").update({status:"failed",ad_copy:{...((latest?.ad_copy||{}) as Record<string,unknown>),error:message,pipelineStage:"failed"}}).eq("id",adId);} const status=typeof e==="object"&&e&&"statusCode"in e?Number(e.statusCode):500; return json({error:message,adId,...(e instanceof StructuredOutputError||e instanceof RenderError?{code:e.code}:{})},[400,401,402,403,404,409,422,429,502,503].includes(status)?status:500);}
 });

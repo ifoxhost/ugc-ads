@@ -4,7 +4,7 @@ import { handleStoryboard } from "./storyboard.ts";
 import { withFilmWorkerLease } from "./film-worker-lease.ts";
 import { saveFilmContinuation } from "./film-continuation.ts";
 import { advanceBackgroundQueue } from "./background-film-queue.ts";
-import { PRISM_MODEL_ID } from "./long-film.ts";
+import { PRISM_MODEL_ID, RUNPOD_FILM_MODEL, isFilmModel } from "./long-film.ts";
 
 export async function processBackgroundFilm(sb: SupabaseClient, userId: string, adId: string) {
   return withFilmWorkerLease(sb, userId, adId, async () => {
@@ -15,7 +15,7 @@ export async function processBackgroundFilm(sb: SupabaseClient, userId: string, 
     };
     try {
     let ad = await read();
-    if (ad.status !== "processing" || ad.ad_copy?.film?.model !== PRISM_MODEL_ID) return;
+    if (ad.status !== "processing" || !isFilmModel(ad.ad_copy?.film?.model)) return;
     let film = ad.ad_copy.film;
     const { data: active } = await sb.from("video_scenes").select("id").eq("ad_id", adId).eq("user_id", userId).eq("prompt->>status", "rendering").limit(1);
     if (active?.length || film.selectedScene != null || !film.storyboard && ["queued", "rendering"].includes(film.state)) {
@@ -65,7 +65,7 @@ export async function processBackgroundFilm(sb: SupabaseClient, userId: string, 
 }
 
 export async function processBackgroundFilms(sb: SupabaseClient) {
-  const { data: ads, error } = await sb.from("generated_ads").select("id,user_id,ad_copy").eq("status", "processing").is("deleted_at", null).eq("ad_copy->film->>model", PRISM_MODEL_ID).or("ad_copy->film->>backgroundEnabled.eq.true,ad_copy->film->>state.in.(queued,rendering),ad_copy->film->videoBatch->>state.in.(running,stopping)").order("video_last_checked_at", { nullsFirst: true }).limit(1);
+  const { data: ads, error } = await sb.from("generated_ads").select("id,user_id,ad_copy").eq("status", "processing").is("deleted_at", null).in("ad_copy->film->>model", [PRISM_MODEL_ID, RUNPOD_FILM_MODEL]).or("ad_copy->film->>backgroundEnabled.eq.true,ad_copy->film->>state.in.(queued,rendering),ad_copy->film->videoBatch->>state.in.(running,stopping)").order("video_last_checked_at", { nullsFirst: true }).limit(1);
   if (error) throw new Error("Could not check background films.");
   let processed = 0;
   for (const ad of ads || []) {

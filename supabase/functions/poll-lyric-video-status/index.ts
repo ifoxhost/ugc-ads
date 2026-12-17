@@ -3,6 +3,8 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { pollKieTask } from "../_shared/pipeline.ts";
 import { authenticateCronRequest } from "../_shared/cron-auth.ts";
 import { processBackgroundFilms } from "../_shared/film-background.ts";
+import { renderGate } from "../_shared/runpod-jobs.ts";
+import { processRunpodAds } from "../_shared/runpod-flows.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -27,6 +29,8 @@ serve(async (req) => {
   try {
     const sb = createClient(Deno.env.get("SUPABASE_URL") || "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "");
     const filmsProcessed = await processBackgroundFilms(sb);
+    // Saved Runpod images, Product Motion stills and talking videos finish here even when no page is open.
+    await processRunpodAds(sb, renderGate()).catch(() => console.error("[poll] saved renders will be checked again"));
 
     const { data: pending } = await sb.from("generated_ads")
       .select("id, user_id, video_task_id, created_at, ad_copy")

@@ -1,3 +1,4 @@
+import { retiredWhenRunpod } from "../_shared/legacy-generation-gate.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -11,6 +12,8 @@ const N8N_IMAGE_WEBHOOK_URL = "https://ugcadsza.app.n8n.cloud/webhook/9cb8c9e4-9
 
 serve(async (req) => {
   // Handle CORS preflight
+  const retired = req.method === "OPTIONS" ? null : retiredWhenRunpod(corsHeaders);
+  if (retired) return retired;
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }

@@ -1,4 +1,7 @@
 export const PRISM_MODEL_ID = "minimax-h3-prism-int8_r2v";
+export const RUNPOD_FILM_MODEL = "runpod-v1";
+/** Film projects are recognised by their saved model, whichever provider rendered them. */
+export const isFilmModel = (model: unknown) => model === PRISM_MODEL_ID || model === RUNPOD_FILM_MODEL;
 export const PRISM_CLIP_SECONDS = 15;
 export const FILM_MAX_SECONDS = 600;
 export const FILM_DURATIONS = [60, 180, 300, 600] as const;

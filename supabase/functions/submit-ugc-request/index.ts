@@ -1,3 +1,4 @@
+import { retiredWhenRunpod } from "../_shared/legacy-generation-gate.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.7.1";
 
@@ -181,6 +182,8 @@ async function triggerWebhook(requestData: any, retryCount: number = 0): Promise
 }
 
 serve(async (req) => {
+  const retired = req.method === "OPTIONS" ? null : retiredWhenRunpod(corsHeaders);
+  if (retired) return retired;
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }

@@ -1,3 +1,4 @@
+import { retiredWhenRunpod } from "../_shared/legacy-generation-gate.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.4";
 
@@ -255,6 +256,8 @@ async function uploadImageToStorage(supabase: any, base64Data: string, adId: str
 }
 
 serve(async (req) => {
+  const retired = req.method === "OPTIONS" ? null : retiredWhenRunpod(corsHeaders);
+  if (retired) return retired;
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
